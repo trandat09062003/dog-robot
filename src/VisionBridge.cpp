@@ -2,6 +2,8 @@
 
 VisionBridge::VisionBridge()
     : _serial(nullptr),
+      _udpReady(false),
+      _udpCmdPort(4212),
       _camOk(false),
       _hazardLevel(0),
       _dirCode(0),
@@ -9,6 +11,8 @@ VisionBridge::VisionBridge()
       _action("GO"),
       _label("none"),
       _camIp("0.0.0.0"),
+      _moneyDenom(""),
+      _hasNewMoney(false),
       _lastMsgMs(0) {}
 
 void VisionBridge::begin(HardwareSerial &serial, int rxPin, int txPin, uint32_t baud) {
@@ -16,9 +20,21 @@ void VisionBridge::begin(HardwareSerial &serial, int rxPin, int txPin, uint32_t 
   _serial->begin(baud, SERIAL_8N1, rxPin, txPin);
 }
 
+void VisionBridge::beginUdp(uint16_t rxPort, uint16_t cmdPort) {
+  _udpCmdPort = cmdPort;
+  _udpReady = (_udp.begin(rxPort) != 0);
+}
+
 void VisionBridge::sendCommand(const char *cmd) {
-  if (_serial && cmd) {
+  if (!cmd) return;
+  if (_serial) {
     _serial->println(cmd);
+  }
+  if (_udpReady && _udpCamIp[0] != 0) {
+    _udp.beginPacket(_udpCamIp, _udpCmdPort);
+    _udp.print(cmd);
+    _udp.print('\n');
+    _udp.endPacket();
   }
 }
 
@@ -30,24 +46,68 @@ bool VisionBridge::isConnected(uint32_t maxAgeMs) const {
 }
 
 void VisionBridge::update() {
-  if (!_serial) {
-    return;
-  }
-  while (_serial->available() > 0) {
-    char c = static_cast<char>(_serial->read());
-    if (c == '\n' || c == '\r') {
-      _line.trim();
-      if (_line.length() > 3) {
-        parseLine(_line);
+  if (_serial) {
+    while (_serial->available() > 0) {
+      char c = static_cast<char>(_serial->read());
+      if (c == '\n' || c == '\r') {
+        _line.trim();
+        if (_line.length() > 3) {
+          parseLine(_line);
+        }
+        _line = "";
+      } else if (_line.length() < 120) {
+        _line += c;
       }
-      _line = "";
-    } else if (_line.length() < 120) {
-      _line += c;
+    }
+  }
+  if (_udpReady) {
+    int pktSize = _udp.parsePacket();
+    while (pktSize > 0) {
+      IPAddress srcIp = _udp.remoteIP();
+      String uLine;
+      while (_udp.available() > 0) {
+        char c = static_cast<char>(_udp.read());
+        if (c == '\n' || c == '\r') {
+          uLine.trim();
+          if (uLine.length() > 3) {
+            if (srcIp[0] != 0) _udpCamIp = srcIp;
+            parseLine(uLine);
+          }
+          uLine = "";
+        } else if (uLine.length() < 120) {
+          uLine += c;
+        }
+      }
+      uLine.trim();
+      if (uLine.length() > 3) {
+        if (srcIp[0] != 0) _udpCamIp = srcIp;
+        parseLine(uLine);
+      }
+      pktSize = _udp.parsePacket();
     }
   }
 }
 
+bool VisionBridge::consumeMoneyDenom(String &denomOut) {
+  if (!_hasNewMoney) return false;
+  _hasNewMoney = false;
+  denomOut = _moneyDenom;
+  return denomOut.length() > 0;
+}
+
 void VisionBridge::parseLine(const String &line) {
+  if (line.startsWith("$MONEY,")) {
+    String d = line.substring(7);
+    d.trim();
+    if (d.length() > 0) {
+      _moneyDenom = d;
+      _hasNewMoney = true;
+      _camOk = true;
+      _lastMsgMs = millis();
+    }
+    return;
+  }
+
   if (line.startsWith("$VIS_HB,")) {
     // $VIS_HB,<camOk>,<ip>
     int c1 = line.indexOf(',', 8);

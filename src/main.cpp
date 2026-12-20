@@ -4,6 +4,7 @@
 #include "soc/soc.h"
 #include "AutoAvoid.h"
 #include "DualUltrasonic.h"
+#include "EmailAlert.h"
 #include "EspNowLink.h"
 #include "EspNowProtocol.h"
 #include "GpsModule.h"
@@ -28,6 +29,7 @@ MicModule mic;
 VisionBridge vision;
 SafetySystem safety;
 EspNowLink espNow;
+EmailAlert emailAlert;
 RobotTelemetry telemetry;
 
 static String serialLine;
@@ -79,6 +81,7 @@ static void printHelp() {
   Serial.println(F("  gps | mic | vis      : Xem du lieu GPS / Micro INMP441 / ESP32-CAM"));
   Serial.println(F("  safety | espnow      : Xem chong roi, pin, PIR / trang thai Tay cam"));
   Serial.println(F("  dfp <track>          : Thu phat file am thanh DFPlayer"));
+  Serial.println(F("  mailtest             : Gui thu canh bao ve Gmail"));
   Serial.println(F("  info                 : Xem trang thai he thong"));
 }
 
@@ -166,10 +169,13 @@ static void printInfo() {
                 vision.isConnected() ? "ONLINE" : "OFFLINE",
                 vision.getHazardLevel(), vision.getDirection().c_str(),
                 vision.getLabel().c_str(), vision.getCamIp().c_str());
-  Serial.printf("Safety: PCF8574=%s | Drop=%s | Radar(23)=%s | VBAT=%.2fV (%u%%)\n",
+  Serial.printf("Safety: PCF8574=%s | Drop=%s | Radar(UART=%s,OUT=%d):%s(%ucm,st=%u) | VBAT=%.2fV (%u%%)\n",
                 safety.isPcfDetected() ? "OK" : "NONE",
                 safety.isDropDetected() ? "ALERT" : "SAFE",
+                safety.isRadarUartOk() ? "OK" : "WAIT",
+                digitalRead(PIN_RADAR_OUT),
                 safety.isRadarHumanDetected() ? "HUMAN" : "IDLE",
+                safety.getRadarDistCm(), safety.getRadarState(),
                 safety.getBatteryVolts(), safety.getBatteryPct());
   Serial.printf("ESP-NOW Handle: Paired=%s | Alive=%s | Failsafe=%s\n",
                 espNow.hasEverConnected() ? "YES" : "NO",
@@ -251,9 +257,10 @@ static void handleSerialCommand(String line) {
                   safety.isPirTriggered() ? "TRIG" : "IDLE",
                   safety.getBatteryVolts(), safety.getBatteryPct());
   } else if (cmd == "radar") {
-    Serial.printf("[RADAR] GPIO23(OUT)=%d | GPIO18=%d | GPIO19=%d | GPIO39(PIR)=%d | Human=%s\n",
-                  digitalRead(PIN_RADAR_OUT), digitalRead(PIN_RADAR_TX),
-                  digitalRead(PIN_RADAR_RX), digitalRead(PIN_PIR_REAR),
+    Serial.printf("[RADAR] UART18=%s | State=%u | Dist=%u cm | OUT(23)=%d | Human=%s\n",
+                  safety.isRadarUartOk() ? "OK" : "WAIT",
+                  safety.getRadarState(), safety.getRadarDistCm(),
+                  digitalRead(PIN_RADAR_OUT),
                   safety.isRadarHumanDetected() ? "YES" : "NO");
   } else if (cmd == "espnow") {
     Serial.printf("[ESPNOW] paired=%s | alive=%s | failsafe=%s | age=%lums | HBat=%u%%\n",
@@ -265,15 +272,8 @@ static void handleSerialCommand(String line) {
   } else if (cmd == "dfp" && nTok >= 2) {
     uint16_t tr = static_cast<uint16_t>(tokens[1].toInt());
     uint8_t dfpCmd = (nTok >= 3 && tokens[2].toInt() == 3) ? 0x03 : 0x12;
-    safety.ensureDfpInit();
-    uint8_t rx[20] = {0};
-    int nRx = safety.queryDfp(dfpCmd, static_cast<uint8_t>((tr >> 8) & 0xFF),
-                              static_cast<uint8_t>(tr & 0xFF), rx, sizeof(rx), 0x01, 250);
-    Serial.printf("[DFP] Play track %u (cmd=0x%02X) | RX(%d):", tr, dfpCmd, nRx);
-    for (int i = 0; i < nRx; ++i) {
-      Serial.printf(" %02X", rx[i]);
-    }
-    Serial.println();
+    safety.playVoiceTrack(tr, 0, dfpCmd);
+    Serial.printf("[DFP] Play single track %u (cmd=0x%02X, auto-stop armed)\n", tr, dfpCmd);
   } else if (cmd == "dfpprobe") {
     uint8_t rx[20] = {0};
     int n1 = safety.queryDfp(0x42, 0, 0, rx, sizeof(rx), 0x00, 250);
@@ -409,12 +409,42 @@ static void handleSerialCommand(String line) {
                   uss.getLeftCm(), uss.getRightCm(), autoAvoid.getStateName());
   } else if (cmd == "auto") {
     bool en = (nTok >= 2) ? (tokens[1] == "on" || tokens[1] == "1") : !autoAvoid.isEnabled();
+    if (en) {
+      g_opMode = OP_GUIDE_AUTO;
+      g_joystickDriving = false;
+    }
     autoAvoid.setEnabled(en);
     if (!en) dog.setMode(RobotMode::POSE);
-    Serial.printf("-> AUTO obstacle avoid = %s\n", en ? "ON" : "OFF");
+    Serial.printf("-> Mode = %s\n", en ? "AUTO (Tu dong)" : "MANUAL (Thu cong)");
+  } else if (cmd == "mode" && nTok >= 2) {
+    if (tokens[1] == "auto") {
+      g_opMode = OP_GUIDE_AUTO;
+      g_joystickDriving = false;
+      autoAvoid.setEnabled(true);
+      Serial.println(F("-> Mode = AUTO (Tu dong dan duong)"));
+    } else if (tokens[1] == "manual") {
+      g_opMode = OP_GUIDE_AUTO;
+      g_joystickDriving = false;
+      autoAvoid.setEnabled(false);
+      dog.setMode(RobotMode::POSE);
+      Serial.println(F("-> Mode = MANUAL (Thu cong)"));
+    } else if (tokens[1] == "guard") {
+      g_opMode = OP_GUARD_STAY;
+      g_joystickDriving = false;
+      autoAvoid.setEnabled(false);
+      dog.setMode(RobotMode::POSE);
+      Serial.println(F("-> Mode = GUARD_STAY (Dung gac)"));
+    }
   } else if (cmd == "save") {
     dog.saveCalibration();
     Serial.println(F("-> Calibration saved to Flash (NVS)"));
+  } else if (cmd == "mailtest") {
+    emailAlert.triggerStatusEmail("TEST", "Kiem tra ket noi Gmail Robot Dog",
+                                  uss.getLeftCm(), uss.getRightCm(), safety.getRadarDistCm(),
+                                  safety.getBatteryPct(), safety.getBatteryVolts(),
+                                  gps.hasFix(), gps.getLat(), gps.getLon(), gps.getSatellites(), gps.getSentencesOk(),
+                                  espNow.isLinkAlive(), vision.getCamIp(), 0);
+    Serial.printf("[EMAIL] Queued test email -> %s\n", emailAlert.getRecipients());
   } else if (cmd == "resetcal") {
     dog.resetCalibration();
     Serial.println(F("-> Calibration reset to defaults"));
@@ -424,18 +454,33 @@ static void handleSerialCommand(String line) {
 }
 
 static void handleSmartHandleCommand(const HandleToRobotPacket &cmd) {
-  g_opMode = cmd.opMode;
+  static uint8_t prevHandleOpMode = OP_GUIDE_AUTO;
+  if (cmd.opMode != prevHandleOpMode) {
+    g_opMode = cmd.opMode;
+    prevHandleOpMode = cmd.opMode;
+  }
 
   // Emergency SOS from Handle trigger
-  if (cmd.flags & HFLAG_SOS) {
+  static bool prevSos = false;
+  bool curSos = (cmd.flags & HFLAG_SOS) != 0;
+  if (curSos) {
     autoAvoid.setEnabled(false);
     g_joystickDriving = false;
     dog.setMode(RobotMode::POSE);
     safety.playVoiceTrack(4); // SOS alert track
+    if (!prevSos) {
+      emailAlert.triggerStatusEmail("SOS", "BAO DONG KHAN CAP SOS TU TAY CAM!",
+                                    uss.getLeftCm(), uss.getRightCm(), safety.getRadarDistCm(),
+                                    safety.getBatteryPct(), safety.getBatteryVolts(),
+                                    gps.hasFix(), gps.getLat(), gps.getLon(), gps.getSatellites(), gps.getSentencesOk(),
+                                    espNow.isLinkAlive(), vision.getCamIp(), 15000);
+    }
+    prevSos = true;
     return;
   }
+  prevSos = false;
 
-  // Mode B: Guard Stay mode -> stand still and watch rear PIR
+  // Mode B: Guard Stay mode -> stand still and watch Radar/PIR
   if (g_opMode == OP_GUARD_STAY) {
     autoAvoid.setEnabled(false);
     g_joystickDriving = false;
@@ -450,18 +495,31 @@ static void handleSmartHandleCommand(const HandleToRobotPacket &cmd) {
   uint16_t targetCycle = static_cast<uint16_t>(constrain((80000UL / sp), 450UL, 1400UL));
   dog.setGaitParams(dog.getStandHeight(), dog.getStride(), dog.getStepHeight(), targetCycle);
 
-  // Confirm click toggles AutoAvoid when in GUIDE_AUTO
+  // Confirm click (Joystick SW) toggles AUTO vs MANUAL cleanly
   static bool prevConfirm = false;
   bool curConfirm = (cmd.flags & HFLAG_CONFIRM) != 0;
   if (curConfirm && !prevConfirm) {
-    autoAvoid.setEnabled(!autoAvoid.isEnabled());
-    if (!autoAvoid.isEnabled()) {
+    bool nextAuto = !autoAvoid.isEnabled();
+    autoAvoid.setEnabled(nextAuto);
+    if (!nextAuto) {
       dog.setMode(RobotMode::POSE);
     }
+    Serial.printf("[HANDLE SW] Mode -> %s\n", nextAuto ? "AUTO" : "MANUAL");
   }
   prevConfirm = curConfirm;
 
-  // Smart Handle Btn C -> Trigger on-chip Money / OCR scan on ESP32-CAM over UART1
+  // Smart Handle Btn A (D13) -> Spoken confirmation (Track 6) + Serial ACK
+  static bool prevAiAsk = false;
+  static uint32_t lastAiEdgeMs = 0;
+  bool curAiAsk = (cmd.flags & HFLAG_AI_ASK) != 0;
+  if (curAiAsk && !prevAiAsk && (millis() - lastAiEdgeMs > 150)) {
+    lastAiEdgeMs = millis();
+    safety.playVoiceTrack(6, 1500);
+    Serial.println(F("[HANDLE BTN A (D13)] Pressed -> Track 6"));
+  }
+  prevAiAsk = curAiAsk;
+
+  // Smart Handle Btn C -> Trigger on-chip Money / OCR scan on ESP32-CAM over UART1 + Wi-Fi UDP
   static bool prevOcr = false;
   bool curOcr = (cmd.flags & HFLAG_OCR_REQ) != 0;
   if (curOcr && !prevOcr) {
@@ -542,7 +600,11 @@ void setup() {
 
   web.setTelemetry(&telemetry);
   web.setVisionBridge(&vision);
+  web.setSafetySystem(&safety);
+  emailAlert.begin();
+  web.setEmailAlert(&emailAlert);
   web.begin("RobotDog-ESP32", "12345678", STA_WIFI_SSID, STA_WIFI_PASS);
+  vision.beginUdp(4211, 4212);
 
   if (espNow.begin()) {
     Serial.printf("[OK] ESP-NOW initialized (WiFi ch=%d)\n", static_cast<int>(WiFi.channel()));
@@ -550,11 +612,13 @@ void setup() {
     Serial.println(F("[WARN] ESP-NOW init failed"));
   }
 
-  // Plug-and-play standalone startup: stand up and enable IMU self-balancing automatically
+  // Always start in MANUAL mode (stand + IMU self-balance ON, AutoAvoid OFF)
+  autoAvoid.setEnabled(false);
+  g_opMode = OP_GUIDE_AUTO;
   if (luOk) {
     dog.moveToStand();
     dog.setBalanceEnabled(true);
-    Serial.println(F("[AUTO] Robot Dog auto-stood with IMU Balance ON"));
+    Serial.println(F("[MANUAL] Robot Dog ready in MANUAL mode (Balance ON)"));
   }
 
   printInfo();
@@ -581,38 +645,108 @@ void loop() {
   }
 
   uss.update();
-  gps.update();
+
+  // Non-blocking Serial2 time-mux: 520ms GPS (16/17 @ 9600) <-> 150ms Radar 24GHz (18/19 @ 256000)
+  static bool s_radarMux = false;
+  static uint32_t s_muxSwitchMs = 0;
+  uint32_t muxNow = millis();
+  if (!s_radarMux && (muxNow - s_muxSwitchMs >= 520)) {
+    s_radarMux = true;
+    s_muxSwitchMs = muxNow;
+    Serial2.end();
+    Serial2.begin(256000, SERIAL_8N1, PIN_RADAR_TX, PIN_RADAR_RX);
+  } else if (s_radarMux && (muxNow - s_muxSwitchMs >= 150)) {
+    s_radarMux = false;
+    s_muxSwitchMs = muxNow;
+    Serial2.end();
+    gps.begin(Serial2, PIN_GPS_RX, PIN_GPS_TX, GPS_BAUD);
+  }
+  if (s_radarMux) {
+    safety.pollRadarUart(Serial2);
+  } else {
+    gps.update();
+  }
 #if ENABLE_MAIN_MIC
   mic.update();
 #endif
   vision.update();
   safety.update();
 
-  // Guard mode: 24GHz Radar human detection triggers voice alert (with 8s cooldown)
-  static bool prevRadarHuman = false;
-  bool radarNow = safety.isRadarHumanDetected();
-  if (g_opMode == OP_GUARD_STAY && radarNow && !prevRadarHuman) {
-    safety.playVoiceTrack(3, 8000);
-    Serial.println(F("[RADAR] Human detected in GUARD_STAY -> voice alert"));
+  String moneyDenom;
+  if (vision.consumeMoneyDenom(moneyDenom)) {
+    uint16_t mTrack = 0;
+    if (moneyDenom == "1000") mTrack = 11;
+    else if (moneyDenom == "2000") mTrack = 12;
+    else if (moneyDenom == "5000") mTrack = 13;
+    else if (moneyDenom == "10000") mTrack = 14;
+    else if (moneyDenom == "20000") mTrack = 15;
+    else if (moneyDenom == "50000") mTrack = 16;
+    else if (moneyDenom == "100000") mTrack = 17;
+    else if (moneyDenom == "200000") mTrack = 18;
+    else if (moneyDenom == "500000") mTrack = 19;
+    if (mTrack > 0) {
+      safety.playVoiceTrack(mTrack, 1500);
+      Serial.printf("[MONEY->DFP] Denom=%s VND -> Track %u\n", moneyDenom.c_str(), mTrack);
+    }
   }
-  prevRadarHuman = radarNow;
+
+  // Guard mode: 24GHz Radar human detection triggers voice alert with off-debounce & 12s cooldown
+  static bool radarLatched = false;
+  static uint32_t radarLastSeenMs = 0;
+  bool radarNow = safety.isRadarHumanDetected();
+  if (radarNow) radarLastSeenMs = millis();
+  else if (millis() - radarLastSeenMs > 2500) radarLatched = false;
+
+  if (g_opMode == OP_GUARD_STAY && radarNow && !radarLatched) {
+    radarLatched = true;
+    safety.playVoiceTrack(1, 12000); // 0001.mp3: Canh bao phat hien vat can/nguoi phia truoc
+    Serial.println(F("[RADAR] Human detected in GUARD_STAY -> voice alert (Track 1)"));
+  }
 
   // Highest priority: Drop-off emergency stop (IR / U-slot)
   if (safety.isDropDetected() && dog.isWalkingMode()) {
     autoAvoid.setEnabled(false);
     g_joystickDriving = false;
     dog.setMode(RobotMode::POSE);
-    safety.playVoiceTrack(2);
+    safety.playVoiceTrack(2, 6000);
+    emailAlert.triggerStatusEmail("DROP", "CANH BAO HUT CHAN / MEP BAC!",
+                                  uss.getLeftCm(), uss.getRightCm(), safety.getRadarDistCm(),
+                                  safety.getBatteryPct(), safety.getBatteryVolts(),
+                                  gps.hasFix(), gps.getLat(), gps.getLon(), gps.getSatellites(), gps.getSentencesOk(),
+                                  espNow.isLinkAlive(), vision.getCamIp(), 60000);
     Serial.println(F("[SAFETY] DROP DETECTED -> EMERGENCY STOP!"));
   }
 
-  // Camera emergency stop when guiding
-  if (vision.isConnected() && vision.getHazardLevel() >= 3 && dog.isWalkingMode()) {
-    autoAvoid.setEnabled(false);
-    g_joystickDriving = false;
-    dog.setMode(RobotMode::POSE);
-    safety.playVoiceTrack(1);
-    Serial.printf("[VISION] EMERGENCY STOP (%s)\n", vision.getLabel().c_str());
+  // Fuse Camera + 24GHz Radar + Ultrasonic into non-spamming obstacle audio when moving
+  float minUssCm = min(uss.getLeftCm(), uss.getRightCm());
+  bool ussWarn = (minUssCm < 35.0f);
+  bool camWarn = vision.isConnected() && (vision.getHazardLevel() >= 2);
+  int8_t camDirHint = 0;
+  if (vision.getDirCode() == 1) camDirHint = -1;
+  else if (vision.getDirCode() == 3) camDirHint = 1;
+  bool radarBlock = radarNow && safety.isRadarUartOk() &&
+                    (safety.getRadarDistCm() > 0 && safety.getRadarDistCm() <= 55);
+  autoAvoid.setExternalObstacle(camWarn || radarBlock, camDirHint);
+
+  static bool obsLatched = false;
+  static uint32_t obsClearSinceMs = 0;
+  static uint32_t lastObsAudioMs = 0;
+  bool anyObstacle = dog.isWalkingMode() && (radarBlock || ussWarn || camWarn);
+  if (anyObstacle) {
+    obsClearSinceMs = 0;
+    if (!obsLatched || (millis() - lastObsAudioMs >= 10000)) {
+      obsLatched = true;
+      lastObsAudioMs = millis();
+      uint16_t tr = 1; // 0001.mp3: Canh bao vat can phia truoc (KHONG dung Track 3 'ban dang di xa robot')
+      safety.playVoiceTrack(tr, 10000);
+      Serial.printf("[ALERT] Vat can/Nguoi phia truoc (L=%.1f R=%.1f Radar=%ucm CAM=H%u) -> Track %u\n",
+                    uss.getLeftCm(), uss.getRightCm(), safety.getRadarDistCm(), vision.getHazardLevel(), tr);
+    }
+  } else {
+    if (obsClearSinceMs == 0) obsClearSinceMs = millis();
+    if (millis() - obsClearSinceMs > 1500) {
+      obsLatched = false;
+    }
   }
 
   // Process incoming Handle commands
@@ -620,13 +754,18 @@ void loop() {
     handleSmartHandleCommand(espNow.consumeCommand());
   }
 
-  // Failsafe > 1s after Handle paired
+  // Failsafe > 2.5s after Handle paired
   if (espNow.isFailsafeTriggered() && dog.isWalkingMode()) {
     autoAvoid.setEnabled(false);
     g_joystickDriving = false;
     dog.setMode(RobotMode::POSE);
-    safety.playVoiceTrack(5);
-    Serial.println(F("[FAILSAFE] Handle link lost >1s -> LOCK LEGS!"));
+    safety.playVoiceTrack(5, 8000);
+    emailAlert.triggerStatusEmail("FAILSAFE", "MAT KET NOI TAY CAM > 2.5s!",
+                                  uss.getLeftCm(), uss.getRightCm(), safety.getRadarDistCm(),
+                                  safety.getBatteryPct(), safety.getBatteryVolts(),
+                                  gps.hasFix(), gps.getLat(), gps.getLon(), gps.getSatellites(), gps.getSentencesOk(),
+                                  false, vision.getCamIp(), 60000);
+    Serial.println(F("[FAILSAFE] Handle link lost >2.5s -> LOCK LEGS!"));
   }
 
   autoAvoid.update();
@@ -690,12 +829,24 @@ void loop() {
     telemetry.dropAlert = safety.isDropDetected();
     telemetry.pirAlert = safety.isPirTriggered();
     telemetry.radarHuman = safety.isRadarHumanDetected();
+    telemetry.radarUartOk = safety.isRadarUartOk();
+    telemetry.radarState = safety.getRadarState();
+    telemetry.radarDistCm = safety.getRadarDistCm();
     telemetry.batPct = safety.getBatteryPct();
     telemetry.batVolts = safety.getBatteryVolts();
     telemetry.espNowPaired = espNow.hasEverConnected();
     telemetry.espNowAlive = espNow.isLinkAlive();
     telemetry.failsafe = espNow.isFailsafeTriggered();
-    telemetry.handleBatPct = espNow.getLastCommand().handleBatPct;
+    const HandleToRobotPacket &hCmd = espNow.getLastCommand();
+    telemetry.handleBatPct = hCmd.handleBatPct;
+    telemetry.handleJoyX = hCmd.joyX;
+    telemetry.handleJoyY = hCmd.joyY;
+    telemetry.handleSpeed = hCmd.speedScale;
+    telemetry.handleFlags = hCmd.flags;
+    telemetry.handleMicRms = hCmd.micRms;
+    telemetry.handleAgeMs = espNow.getLastRxAgeMs();
+    telemetry.dfpOk = safety.isDfpOk();
+    telemetry.dfpFiles = safety.getDfpFileCount();
     telemetry.opMode = g_opMode;
   }
 }

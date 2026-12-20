@@ -22,6 +22,12 @@ public:
   bool isDropDetected() const { return _dropDetected; }
   bool isPirTriggered() const { return _pirActive; }
   bool isRadarHumanDetected() const { return _radarHuman; }
+  bool isRadarUartOk() const { return _radarUartOk && (millis() - _radarLastUartMs < 3000); }
+  uint8_t getRadarState() const { return _radarState; }
+  uint16_t getRadarDistCm() const { return _radarDistCm; }
+  void pollRadarUart(Stream &s);
+  bool isDfpOk() const { return _dfpOk; }
+  uint8_t getDfpFileCount() const { return _dfpFiles; }
   uint8_t getBatteryPct() const { return _batPct; }
   float getBatteryVolts() const { return _batVolts; }
 
@@ -45,15 +51,26 @@ private:
   bool _dropDetected;
   bool _pirActive;
   bool _radarHuman;
+  bool _radarUartOk = false;
+  uint8_t _radarState = 0;
+  uint16_t _radarDistCm = 0;
+  uint32_t _radarLastUartMs = 0;
+  uint8_t _radarBuf[7] = {0};
+  uint8_t _radarIdx = 0;
   uint8_t _batPct;
   float _batVolts;
 
   uint32_t _beginMs;
   bool _dfpInited;
+  bool _dfpOk;
+  uint8_t _dfpFiles;
   uint32_t _lastPollMs;
   uint32_t _lastVbatMs;
   uint32_t _lastVoiceMs;
   uint16_t _lastTrack;
+  uint32_t _autoStopAtMs;
+
+  static uint32_t getTrackDurationMs(uint16_t track);
 
   void sendDfpFrame(uint8_t cmd, uint8_t paramH, uint8_t paramL, uint8_t ack = 0x00);
   void txByte9600(uint8_t b);

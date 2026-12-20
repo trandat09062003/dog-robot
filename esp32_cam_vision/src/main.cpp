@@ -6,6 +6,7 @@
 #include <Preferences.h>
 #include <WebServer.h>
 #include <WiFi.h>
+#include <WiFiUdp.h>
 #include <Wire.h>
 #include "esp_camera.h"
 #include "esp_heap_caps.h"
@@ -43,7 +44,7 @@ HardwareSerial RobotUart(1);
 WebServer webServer(80);
 DNSServer dnsServer;
 Preferences camPrefs;
-httpd_handle_t streamHttpd = nullptr;
+WiFiUDP camUdp;
 static bool g_apFallbackActive = false;
 static uint32_t g_staLostSinceMs = 0;
 static String g_savedSsid = "";
@@ -52,6 +53,12 @@ static String g_savedPass = "";
 // Buffer giai ma BGR888 (320x240 = 230,400 bytes) tren PSRAM - dung chung cho HSV & Edge Impulse
 static uint8_t *g_rgbBuf = nullptr;
 static size_t g_rgbBufSize = 0;
+static uint8_t *g_lastJpgBuf = nullptr;
+static uint8_t *g_workJpgBuf = nullptr;
+static size_t g_lastJpgLen = 0;
+static portMUX_TYPE g_jpgMux = portMUX_INITIALIZER_UNLOCKED;
+static uint32_t g_lastStreamFrameMs = 0;
+static uint32_t g_lastSnapHttpMs = 0;
 static bool g_moneyMode = false;
 static uint32_t g_lastMoneyAutoMs = 0;
 static uint32_t g_lastMoneyHttpMs = 0;
@@ -124,7 +131,7 @@ static bool initCameraOV3660() {
   if (psramFound()) {
     config.frame_size = FRAMESIZE_QVGA; // 320x240: nhanh, it tre cho robot di chuyen
     config.jpeg_quality = 14;
-    config.fb_count = 2;
+    config.fb_count = 3;
     config.fb_location = CAMERA_FB_IN_PSRAM;
   } else {
     config.frame_size = FRAMESIZE_QQVGA;
@@ -186,22 +193,48 @@ static bool initCameraOV3660() {
     // Du phong cho QVGA (320 * 240 * 3 = 230,400 bytes), du lon cho crop_and_interpolate_rgb888
     g_rgbBufSize = 320 * 240 * 3;
     g_rgbBuf = static_cast<uint8_t *>(ps_malloc(g_rgbBufSize));
+    g_lastJpgBuf = static_cast<uint8_t *>(ps_malloc(40960));
+    g_workJpgBuf = static_cast<uint8_t *>(ps_malloc(40960));
     Serial.printf("[MEM] Free PSRAM: %u bytes, g_rgbBuf=%p\n",
                   ESP.getFreePsram(), g_rgbBuf);
   }
   return true;
 }
 
+static void cacheLatestJpeg(const uint8_t *buf, size_t len) {
+  if (!g_lastJpgBuf || !buf || len < 4 || len > 40960) return;
+  portENTER_CRITICAL(&g_jpgMux);
+  memcpy(g_lastJpgBuf, buf, len);
+  g_lastJpgLen = len;
+  portEXIT_CRITICAL(&g_jpgMux);
+}
+
+static void sendUdpLine(const String &msg) {
+  if (WiFi.status() == WL_CONNECTED) {
+    IPAddress bcast(static_cast<uint32_t>(WiFi.localIP()) | ~static_cast<uint32_t>(WiFi.subnetMask()));
+    camUdp.beginPacket(bcast, CAM_UDP_TELEM_PORT);
+    camUdp.write(reinterpret_cast<const uint8_t *>(msg.c_str()), msg.length());
+    camUdp.endPacket();
+  } else if (g_apFallbackActive) {
+    camUdp.beginPacket(IPAddress(192, 168, 4, 255), CAM_UDP_TELEM_PORT);
+    camUdp.write(reinterpret_cast<const uint8_t *>(msg.c_str()), msg.length());
+    camUdp.endPacket();
+  }
+}
+
 // ============================================================================
-// Gui goi tin thi giac qua UART1 ve ESP32 Chinh
+// Gui goi tin thi giac qua UART1 + Wi-Fi UDP ve ESP32 Chinh
 // Dinh dang: $VIS,<hazard>,<dir>,<action>,<label>\n
 // ============================================================================
 static void sendVisionToRobot(const VisionResult &res) {
-  RobotUart.printf("$VIS,%u,%s,%s,%s\n",
-                   res.hazardLevel,
-                   res.direction.c_str(),
-                   res.action.c_str(),
-                   res.label.c_str());
+  char line[128];
+  snprintf(line, sizeof(line), "$VIS,%u,%s,%s,%s\n",
+           res.hazardLevel,
+           res.direction.c_str(),
+           res.action.c_str(),
+           res.label.c_str());
+  RobotUart.print(line);
+  sendUdpLine(String(line));
 }
 
 // ============================================================================
@@ -209,17 +242,15 @@ static void sendVisionToRobot(const VisionResult &res) {
 // Chia nua duoi khung hinh thanh 3 vung (LEFT / CENTER / RIGHT) de do mat do
 // canh + do tuong phan bat thuong (vat can gan / bac them toi)
 // ============================================================================
-static void analyzeFrameEdgeOffline(const camera_fb_t *fb) {
-  if (!fb || !g_rgbBuf || fb->width > 320 || fb->height > 240 || fb->len < 4 ||
-      fb->buf[0] != 0xFF || fb->buf[1] != 0xD8) {
+static void analyzeJpegEdgeOffline(const uint8_t *jpgBuf, size_t jpgLen, int w, int h) {
+  if (!jpgBuf || !g_rgbBuf || w > 320 || h > 240 || jpgLen < 4 ||
+      jpgBuf[0] != 0xFF || jpgBuf[1] != 0xD8) {
     return;
   }
-  if (!fmt2rgb888(fb->buf, fb->len, fb->format, g_rgbBuf)) {
+  if (!fmt2rgb888(jpgBuf, jpgLen, PIXFORMAT_JPEG, g_rgbBuf)) {
     return;
   }
 
-  const int w = static_cast<int>(fb->width);
-  const int h = static_cast<int>(fb->height);
   const int yStart = h / 2; // Tap trung vao mat dat phia truoc robot
 
   uint32_t edgeSum[3] = {0, 0, 0};
@@ -434,6 +465,14 @@ static void analyzeMoneyHsvOnChip(int w, int h, String &hsvDenom, float &hsvScor
   }
 }
 
+static camera_fb_t *grabFreshFrame() {
+  camera_fb_t *stale = esp_camera_fb_get();
+  if (stale) {
+    esp_camera_fb_return(stale);
+  }
+  return esp_camera_fb_get();
+}
+
 static MoneyResult detectMoneyOnChip(bool pushUart) {
   MoneyResult out{false, "none", 0.0f, "none", "", 0.0f, 0, 0, 0, 0, "none", 0.0f,
                   "Chua nhan dien duoc", "Chưa nhận diện được tờ tiền", 0};
@@ -445,7 +484,7 @@ static MoneyResult detectMoneyOnChip(bool pushUart) {
   }
 
   uint32_t t0 = millis();
-  camera_fb_t *fb = esp_camera_fb_get();
+  camera_fb_t *fb = grabFreshFrame();
   if (!fb) {
     out.tts = "Khong chup duoc anh";
     out.ttsVi = "Không chụp được ảnh";
@@ -456,8 +495,11 @@ static MoneyResult detectMoneyOnChip(bool pushUart) {
   const int w = static_cast<int>(fb->width);
   const int h = static_cast<int>(fb->height);
   bool validJpg = (fb->len >= 4 && fb->buf[0] == 0xFF && fb->buf[1] == 0xD8);
+  if (validJpg) {
+    cacheLatestJpeg(fb->buf, fb->len);
+  }
   bool decOk = (validJpg && w <= 320 && h <= 240) ? fmt2rgb888(fb->buf, fb->len, fb->format, g_rgbBuf) : false;
-  esp_camera_fb_return(fb); // Tra DMA framebuffer ngay de stream/capture khong bi nghen
+  esp_camera_fb_return(fb); // Tra DMA framebuffer ngay de capture khong bi nghen
 
   if (!decOk) {
     out.tts = "Loi giai ma anh";
@@ -514,9 +556,14 @@ static MoneyResult detectMoneyOnChip(bool pushUart) {
 
   String finalRaw = "none";
   if (eiBestConf >= 0.45f) {
-    if ((hsvDenom == "200000" || hsvDenom == "500000") && hsvScore >= 0.28f && eiBestConf < 0.72f) {
+    bool polymerOverride =
+        ((hsvDenom == "200000" || hsvDenom == "500000") && hsvScore >= 0.25f && eiBestConf < 0.72f) ||
+        (hsvDenom == "20000" && hsvScore >= 0.16f && (eiBestLabel == "002000" || eiBestLabel == "2000") && eiBestConf < 0.78f) ||
+        (hsvDenom == "50000" && hsvScore >= 0.20f && (eiBestLabel == "005000" || eiBestLabel == "5000") && eiBestConf < 0.75f) ||
+        (hsvDenom == "100000" && hsvScore >= 0.20f && (eiBestLabel == "010000" || eiBestLabel == "10000") && eiBestConf < 0.75f);
+    if (polymerOverride) {
       finalRaw = hsvDenom;
-      out.confidence = max(eiBestConf, hsvScore);
+      out.confidence = max(eiBestConf, min(0.88f, hsvScore + 0.42f));
       out.source = "ei+hsv";
     } else {
       finalRaw = eiBestLabel;
@@ -524,7 +571,7 @@ static MoneyResult detectMoneyOnChip(bool pushUart) {
       out.source = "edge_impulse";
     }
   } else if (skinRatio < 0.55f &&
-             (((hsvDenom == "200000" || hsvDenom == "500000") && hsvScore >= 0.22f) || hsvScore >= 0.28f)) {
+             (((hsvDenom == "200000" || hsvDenom == "500000" || hsvDenom == "20000") && hsvScore >= 0.20f) || hsvScore >= 0.28f)) {
     finalRaw = hsvDenom;
     out.confidence = min(0.89f, hsvScore + 0.35f);
     out.source = "onchip_hsv";
@@ -547,6 +594,9 @@ static MoneyResult detectMoneyOnChip(bool pushUart) {
     vres.fromServer = false;
     g_lastVision = vres;
     sendVisionToRobot(vres);
+    String mLine = String("$MONEY,") + out.denom + "\n";
+    RobotUart.print(mLine);
+    sendUdpLine(mLine);
   }
 
   Serial.printf("[MONEY] ok=%d denom=%s conf=%.2f src=%s (EI:%s@%.2f HSV:%s@%.2f skin=%.2f) %ums\n",
@@ -563,13 +613,19 @@ static bool pushFrameToVisionServer(const camera_fb_t *fb) {
   if (!fb || WiFi.status() != WL_CONNECTED) {
     return false;
   }
-  if (String(VISION_SERVER_URL).indexOf("192.168.1.100") >= 0 && WiFi.SSID() == ROBOT_AP_SSID) {
-    // Chua co router Internet (dang bam AP cua Robot) -> bo qua server ngoai
+  // Skip default placeholder PC server URL so loop() never blocks 1.5s on TCP timeout
+  if (String(VISION_SERVER_URL).indexOf("192.168.1.100") >= 0) {
+    return false;
+  }
+
+  static uint32_t s_serverBackoffUntilMs = 0;
+  if (millis() < s_serverBackoffUntilMs) {
     return false;
   }
 
   HTTPClient http;
-  http.setTimeout(1500);
+  http.setConnectTimeout(250);
+  http.setTimeout(500);
   if (!http.begin(VISION_SERVER_URL)) {
     return false;
   }
@@ -578,6 +634,7 @@ static bool pushFrameToVisionServer(const camera_fb_t *fb) {
   int code = http.POST(fb->buf, fb->len);
   if (code != 200) {
     http.end();
+    s_serverBackoffUntilMs = millis() + 15000;
     return false;
   }
 
@@ -605,59 +662,8 @@ static bool pushFrameToVisionServer(const camera_fb_t *fb) {
 }
 
 // ============================================================================
-// MJPEG Stream Server (Port 81 -> http://<ip>:81/stream)
-// ============================================================================
-#define PART_BOUNDARY "123456789000000000000987654321"
-static const char *_STREAM_CONTENT_TYPE = "multipart/x-mixed-replace;boundary=" PART_BOUNDARY;
-static const char *_STREAM_BOUNDARY = "\r\n--" PART_BOUNDARY "\r\n";
-static const char *_STREAM_PART = "Content-Type: image/jpeg\r\nContent-Length: %u\r\n\r\n";
-
-static esp_err_t streamHandler(httpd_req_t *req) {
-  camera_fb_t *fb = nullptr;
-  esp_err_t res = httpd_resp_set_type(req, _STREAM_CONTENT_TYPE);
-  if (res != ESP_OK) return res;
-  httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
-
-  char partBuf[64];
-  while (true) {
-    fb = esp_camera_fb_get();
-    if (!fb) {
-      res = ESP_FAIL;
-      break;
-    }
-    res = httpd_resp_send_chunk(req, _STREAM_BOUNDARY, strlen(_STREAM_BOUNDARY));
-    if (res == ESP_OK) {
-      size_t hlen = snprintf(partBuf, sizeof(partBuf), _STREAM_PART, fb->len);
-      res = httpd_resp_send_chunk(req, partBuf, hlen);
-    }
-    if (res == ESP_OK) {
-      res = httpd_resp_send_chunk(req, reinterpret_cast<const char *>(fb->buf), fb->len);
-    }
-    esp_camera_fb_return(fb);
-    if (res != ESP_OK) break;
-    delay(35);
-  }
-  return res;
-}
-
-static void startStreamServer() {
-  httpd_config_t config = HTTPD_DEFAULT_CONFIG();
-  config.server_port = 81;
-  config.ctrl_port = 32769;
-  httpd_uri_t streamUri = {
-    .uri = "/stream",
-    .method = HTTP_GET,
-    .handler = streamHandler,
-    .user_ctx = nullptr
-  };
-  if (httpd_start(&streamHttpd, &config) == ESP_OK) {
-    httpd_register_uri_handler(streamHttpd, &streamUri);
-    Serial.println(F("[HTTP] MJPEG stream started on port 81 (/stream)"));
-  }
-}
-
-// ============================================================================
-// Web Server (Port 80: /, /capture, /status, /flash)
+// Web Server (Port 80: /, /capture, /last.jpg, /money, /status, /flash)
+// Snapshot-only mode (khong chay stream :81 de giam nong & xu ly anh on dinh)
 // ============================================================================
 static void handleRoot() {
   String modeTxt = g_apFallbackActive
@@ -684,18 +690,19 @@ static void handleRoot() {
                   "ul{margin:6px 0 0;padding-left:18px;font-size:.84rem;color:#cbd5e1}li{margin:3px 0}"
                   "input,select{width:100%;padding:9px;margin:5px 0 9px;border-radius:6px;border:1px solid #475569;background:#0f172a;color:#f1f5f9}"
                   "summary{cursor:pointer;font-weight:700;color:#38bdf8}</style></head><body><div class='wrap'>"
-                  "<div class='hdr'><h3 style='margin:0'>Nhận Diện Tiền Việt Nam (ESP32-CAM AI)</h3><span class='badge'>");
+                  "<div class='hdr'><h3 style='margin:0'>Nhận Diện Tiền Việt Nam (Chụp &amp; Xử Lý)</h3><span class='badge'>");
   html += modeTxt + F("</span></div>"
-                  "<div class='stage'><img id='camImg' alt='Dang tai stream camera...'/><canvas id='ov'></canvas></div>"
+                  "<div class='stage'><img id='camImg' alt='Bam Chup Anh de lay khung hinh...'/><canvas id='ov'></canvas></div>"
                   "<div class='ctrls'>"
-                  "<button class='ok' onclick='scanMoney()'>Quét 1 Lần</button>"
-                  "<button id='btnAuto' class='sec' onclick='toggleAuto()'>Tự động quét: TẮT</button>"
+                  "<button class='ok' onclick='scanMoney()'>Chụp &amp; Nhận Diện Tiền</button>"
+                  "<button onclick='snapOnce()'>Chụp 1 Ảnh Mới</button>"
+                  "<button id='btnAuto' class='sec' onclick='toggleAuto()'>Tự chụp &amp; quét: TẮT</button>"
                   "<button id='btnVoice' class='on' onclick='toggleVoice()'>Giọng nói: BẬT</button>"
                   "<button class='sec' onclick='toggleFlash()'>Bật / Tắt Flash</button>"
                   "</div>"
                   "<div id='resBox' class='res'>"
-                  "<div id='mVal' class='val'>Sẵn sàng quét</div>"
-                  "<div id='mSub' class='sub'>Đặt tờ tiền vào khung vuông giữa màn hình (15–25cm), bấm Tự động quét hoặc Quét 1 Lần</div>"
+                  "<div id='mVal' class='val'>Sẵn sàng chụp &amp; xử lý</div>"
+                  "<div id='mSub' class='sub'>Đặt tờ tiền vào khung vuông giữa màn hình (15–25cm), bấm Chụp &amp; Nhận Diện Tiền</div>"
                   "<div class='bar-bg'><div id='mBar' class='bar-fg'></div></div>"
                   "<div class='grid2'>"
                   "<div class='kpi'>Edge Impulse FOMO (1k–100k)<b id='kEi'>--</b></div>"
@@ -711,14 +718,12 @@ static void handleRoot() {
                   "<button class='ok' type='button' onclick='saveWifi()'>Lưu &amp; Kết nối Wi-Fi</button> "
                   "<button class='warn' type='button' onclick='clearWifi()'>Xóa Wi-Fi / Phát AP</button>"
                   "<div id='wfMsg' style='font-size:.86rem;color:#38bdf8;margin:6px 0'></div>"
-                  "<button class='sec' type='button' onclick='reloadStream()'>Tải lại Stream</button>"
                   "<pre id='st' style='background:#0f172a;padding:10px;border-radius:8px;overflow:auto;font-size:.78rem'></pre></div></details>"
                   "</div><script>"
                   "let autoOn=false,voiceOn=true,flashOn=false,busy=false,timer=null,lastSpoken='',lastSpokenAt=0;"
                   "const histArr=[];"
-                  "let snapFb=false;function reloadStream(){snapFb=false;const img=document.getElementById('camImg');img.onerror=()=>{snapFb=true;};img.src='http://'+window.location.hostname+':81/stream?t='+Date.now();}"
-                  "setInterval(()=>{if(snapFb)document.getElementById('camImg').src='/capture?t='+Date.now();},450);"
-                  "reloadStream();"
+                  "function snapOnce(){document.getElementById('camImg').src='/capture?t='+Date.now();}"
+                  "snapOnce();"
                   "function drawOverlay(j){const img=document.getElementById('camImg'),cvs=document.getElementById('ov');"
                   "const w=img.clientWidth||320,h=img.clientHeight||240;if(!w||!h)return;"
                   "if(cvs.width!==w||cvs.height!==h){cvs.width=w;cvs.height=h;}"
@@ -734,6 +739,7 @@ static void handleRoot() {
                   "lastSpoken=t;lastSpokenAt=now;try{if('speechSynthesis' in window){speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);u.lang='vi-VN';speechSynthesis.speak(u);}}catch(e){}}"
                   "async function scanMoney(){if(busy)return;busy=true;const val=document.getElementById('mVal'),sub=document.getElementById('mSub'),bar=document.getElementById('mBar'),box=document.getElementById('resBox');"
                   "try{const r=await fetch('/money');const j=await r.json();"
+                  "const img=document.getElementById('camImg');img.onload=()=>drawOverlay(j);img.src='/last.jpg?t='+Date.now();"
                   "document.getElementById('kEi').innerText=(j.ei_label||'--')+' ('+Math.round((j.ei_conf||0)*100)+'%)';"
                   "document.getElementById('kHsv').innerText=(j.hsv_hint||'--')+' ('+Math.round((j.hsv_score||0)*100)+'%)';"
                   "const pct=Math.round((j.confidence||0)*100);bar.style.width=pct+'%';"
@@ -749,8 +755,8 @@ static void handleRoot() {
                   "val.innerText='Chưa nhận ra tờ tiền';sub.innerText=(j.tts_vi||'')+' · '+j.infer_ms+' ms';}}"
                   "catch(e){val.innerText='Lỗi kết nối';sub.innerText=e.message;}finally{busy=false;}}"
                   "function toggleAuto(){autoOn=!autoOn;const b=document.getElementById('btnAuto');clearInterval(timer);"
-                  "if(autoOn){b.innerText='Tự động quét: BẬT';b.className='ok on';scanMoney();timer=setInterval(scanMoney,1200);}"
-                  "else{b.innerText='Tự động quét: TẮT';b.className='sec';}}"
+                  "if(autoOn){b.innerText='Tự chụp & quét: BẬT';b.className='ok on';scanMoney();timer=setInterval(scanMoney,1400);}"
+                  "else{b.innerText='Tự chụp & quét: TẮT';b.className='sec';}}"
                   "function toggleVoice(){voiceOn=!voiceOn;const b=document.getElementById('btnVoice');"
                   "b.innerText=voiceOn?'Giọng nói: BẬT':'Giọng nói: TẮT';b.className=voiceOn?'on':'sec';}"
                   "async function toggleFlash(){flashOn=!flashOn;await fetch('/flash?on='+(flashOn?1:0));}"
@@ -774,14 +780,32 @@ static void handleCapture() {
     webServer.send(503, "text/plain", "Camera not ready");
     return;
   }
-  camera_fb_t *fb = esp_camera_fb_get();
+  g_lastSnapHttpMs = millis();
+  camera_fb_t *fb = grabFreshFrame();
   if (!fb) {
     webServer.send(500, "text/plain", "Capture failed");
     return;
   }
+  cacheLatestJpeg(fb->buf, fb->len);
   webServer.sendHeader("Access-Control-Allow-Origin", "*");
   webServer.send_P(200, "image/jpeg", reinterpret_cast<const char *>(fb->buf), fb->len);
   esp_camera_fb_return(fb);
+}
+
+static void handleLastJpeg() {
+  if (g_workJpgBuf && g_lastJpgLen > 0) {
+    size_t len = 0;
+    portENTER_CRITICAL(&g_jpgMux);
+    len = g_lastJpgLen;
+    if (len > 0 && len <= 40960) memcpy(g_workJpgBuf, g_lastJpgBuf, len);
+    portEXIT_CRITICAL(&g_jpgMux);
+    if (len > 0) {
+      webServer.sendHeader("Access-Control-Allow-Origin", "*");
+      webServer.send_P(200, "image/jpeg", reinterpret_cast<const char *>(g_workJpgBuf), len);
+      return;
+    }
+  }
+  handleCapture();
 }
 
 static void handleStatus() {
@@ -1035,6 +1059,16 @@ static String g_usbRxLine;
 static void processUartFromRobot() {
   pollLineStream(RobotUart, g_uartRxLine);
   pollLineStream(Serial, g_usbRxLine);
+  int pktSize = camUdp.parsePacket();
+  if (pktSize > 0) {
+    String ucmd;
+    while (camUdp.available() > 0) {
+      char c = static_cast<char>(camUdp.read());
+      if (c != '\n' && c != '\r' && ucmd.length() < 80) ucmd += c;
+    }
+    ucmd.trim();
+    if (ucmd.length() > 0) handleTextCommand(ucmd);
+  }
 }
 
 void setup() {
@@ -1047,9 +1081,11 @@ void setup() {
 
   g_cameraOk = initCameraOV3660();
   setupWiFi();
+  camUdp.begin(CAM_UDP_CMD_PORT);
 
   webServer.on("/", HTTP_GET, handleRoot);
   webServer.on("/capture", HTTP_GET, handleCapture);
+  webServer.on("/last.jpg", HTTP_GET, handleLastJpeg);
   webServer.on("/status", HTTP_GET, handleStatus);
   webServer.on("/flash", HTTP_GET, handleFlash);
   webServer.on("/money", HTTP_GET, handleMoney);
@@ -1061,8 +1097,7 @@ void setup() {
   webServer.begin();
 
   if (g_cameraOk) {
-    startStreamServer();
-    Serial.println(F("[EI] Running startup self-test inference..."));
+    Serial.println(F("[EI] Running startup self-test inference (Snapshot mode, Stream :81 OFF)..."));
     detectMoneyOnChip(false);
   }
   Serial.println(F("[ESP32-CAM] Vision node ready."));
@@ -1087,7 +1122,8 @@ void loop() {
   processUartFromRobot();
 
   uint32_t now = millis();
-  bool dashboardScanning = (g_lastMoneyHttpMs > 0) && (now - g_lastMoneyHttpMs < 5000);
+  bool dashboardScanning = ((g_lastMoneyHttpMs > 0) && (now - g_lastMoneyHttpMs < 3500)) ||
+                           ((g_lastSnapHttpMs > 0) && (now - g_lastSnapHttpMs < 1800));
   if (g_cameraOk && !dashboardScanning) {
     if (g_moneyMode) {
       if (now - g_lastMoneyAutoMs >= 1100) {
@@ -1099,18 +1135,41 @@ void loop() {
       bool dueEdge = (now - g_lastEdgeMs >= EDGE_FALLBACK_INTERVAL_MS);
 
       if (dueAi || dueEdge) {
-        camera_fb_t *fb = esp_camera_fb_get();
-        if (fb) {
-          bool serverOk = false;
-          if (dueAi) {
-            g_lastAiPostMs = now;
-            serverOk = pushFrameToVisionServer(fb);
-          }
-          if (!serverOk && dueEdge) {
+        if (g_workJpgBuf && g_lastJpgLen > 0 && (now - g_lastStreamFrameMs < 1500)) {
+          if (dueEdge) {
             g_lastEdgeMs = now;
-            analyzeFrameEdgeOffline(fb);
+            size_t len = 0;
+            portENTER_CRITICAL(&g_jpgMux);
+            len = g_lastJpgLen;
+            if (len > 0 && len <= 40960) memcpy(g_workJpgBuf, g_lastJpgBuf, len);
+            portEXIT_CRITICAL(&g_jpgMux);
+            if (len > 0) analyzeJpegEdgeOffline(g_workJpgBuf, len, 320, 240);
           }
-          esp_camera_fb_return(fb);
+        } else {
+          camera_fb_t *fb = esp_camera_fb_get();
+          if (fb) {
+            cacheLatestJpeg(fb->buf, fb->len);
+            bool serverOk = false;
+            if (dueAi) {
+              g_lastAiPostMs = now;
+              serverOk = pushFrameToVisionServer(fb);
+            }
+            if (!serverOk && dueEdge) {
+              g_lastEdgeMs = now;
+              size_t len = fb->len;
+              int fw = static_cast<int>(fb->width);
+              int fh = static_cast<int>(fb->height);
+              if (g_workJpgBuf && len <= 40960) {
+                memcpy(g_workJpgBuf, fb->buf, len);
+                esp_camera_fb_return(fb);
+                analyzeJpegEdgeOffline(g_workJpgBuf, len, fw, fh);
+              } else {
+                esp_camera_fb_return(fb);
+              }
+            } else {
+              esp_camera_fb_return(fb);
+            }
+          }
         }
       }
     }
@@ -1118,8 +1177,11 @@ void loop() {
 
   if (now - g_lastHeartbeatMs >= UART_HEARTBEAT_MS) {
     g_lastHeartbeatMs = now;
-    RobotUart.printf("$VIS_HB,%d,%s\n", g_cameraOk ? 1 : 0,
-                     (WiFi.status() == WL_CONNECTED) ? WiFi.localIP().toString().c_str() : "AP");
+    char hb[64];
+    snprintf(hb, sizeof(hb), "$VIS_HB,%d,%s\n", g_cameraOk ? 1 : 0,
+             (WiFi.status() == WL_CONNECTED) ? WiFi.localIP().toString().c_str() : "AP");
+    RobotUart.print(hb);
+    sendUdpLine(String(hb));
   }
 }
 

@@ -32,6 +32,8 @@
 static constexpr int CAM_UART_RX_PIN = 13; // Noi voi ESP32 Chinh GPIO 17 (TX2)
 static constexpr int CAM_UART_TX_PIN = 14; // Noi voi ESP32 Chinh GPIO 16 (RX2)
 static constexpr uint32_t CAM_UART_BAUD = 115200;
+static constexpr uint16_t CAM_UDP_TELEM_PORT = 4211; // CAM -> ESP32 Chinh qua Wi-Fi UDP
+static constexpr uint16_t CAM_UDP_CMD_PORT   = 4212; // ESP32 Chinh -> CAM qua Wi-Fi UDP
 
 // ============================================================================
 // WiFi & May chu Xiaozhi AI / Vision Server
@@ -48,7 +50,7 @@ static constexpr const char *ROBOT_AP_PASS = "12345678";
 static constexpr const char *VISION_SERVER_URL = "http://192.168.1.100:8000/api/vision/analyze";
 
 // Chu ky day anh len server AI (ms) va chu ky phan tich edge offline (ms)
-static constexpr uint32_t AI_UPLOAD_INTERVAL_MS = 450;
-static constexpr uint32_t EDGE_FALLBACK_INTERVAL_MS = 250;
+static constexpr uint32_t AI_UPLOAD_INTERVAL_MS = 600;
+static constexpr uint32_t EDGE_FALLBACK_INTERVAL_MS = 700;
 static constexpr uint32_t UART_HEARTBEAT_MS = 1000;
 

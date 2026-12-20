@@ -5,10 +5,12 @@
 #include <WiFi.h>
 #include "AutoAvoid.h"
 #include "DualUltrasonic.h"
+#include "EmailAlert.h"
 #include "EspNowProtocol.h"
 #include "LU9685Driver.h"
 #include "MPU6050IMU.h"
 #include "Quadruped.h"
+#include "SafetySystem.h"
 #include "VisionBridge.h"
 
 struct RobotTelemetry {
@@ -35,6 +37,9 @@ struct RobotTelemetry {
   bool dropAlert = false;
   bool pirAlert = false;
   bool radarHuman = false;
+  bool radarUartOk = false;
+  uint8_t radarState = 0;
+  uint16_t radarDistCm = 0;
   uint8_t batPct = 100;
   float batVolts = 8.4f;
 
@@ -43,6 +48,15 @@ struct RobotTelemetry {
   bool failsafe = false;
   uint8_t handleBatPct = 0;
   uint8_t opMode = OP_GUIDE_AUTO;
+  int8_t handleJoyX = 0;
+  int8_t handleJoyY = 0;
+  uint8_t handleSpeed = 100;
+  uint8_t handleFlags = 0;
+  uint8_t handleMicRms = 0;
+  uint32_t handleAgeMs = 999999;
+
+  bool dfpOk = false;
+  uint8_t dfpFiles = 0;
 };
 
 class WebController {
@@ -57,6 +71,8 @@ public:
   void handleClient();
   void setTelemetry(const RobotTelemetry *telem) { _telem = telem; }
   void setVisionBridge(VisionBridge *vision) { _vision = vision; }
+  void setSafetySystem(SafetySystem *safety) { _safety = safety; }
+  void setEmailAlert(EmailAlert *email) { _email = email; }
 
 private:
   Quadruped &_dog;
@@ -66,6 +82,8 @@ private:
   AutoAvoid &_autoAvoid;
   const RobotTelemetry *_telem;
   VisionBridge *_vision;
+  SafetySystem *_safety = nullptr;
+  EmailAlert *_email = nullptr;
   WebServer _server;
   uint32_t _lastWebActivityMs;
   bool _watchdogArmed;

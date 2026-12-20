@@ -17,10 +17,13 @@ SafetySystem::SafetySystem()
       _batVolts(8.4f),
       _beginMs(0),
       _dfpInited(false),
+      _dfpOk(false),
+      _dfpFiles(0),
       _lastPollMs(0),
       _lastVbatMs(0),
       _lastVoiceMs(0),
-      _lastTrack(0) {}
+      _lastTrack(0),
+      _autoStopAtMs(0) {}
 
 void SafetySystem::begin(TwoWire &wire, uint8_t pcfAddr, int pirPin, int vbatPin,
                          int dfpTxPin, int dfpRxPin, int radarPin) {
@@ -70,15 +73,28 @@ void SafetySystem::ensureDfpInit() {
     return;
   }
   _dfpInited = true;
-  // Volume 20/30 avoids 5V rail brownout spikes when driving a 3W speaker on USB
-  setVoiceVolume(20);
-  delay(150);
+  // Note: Do NOT send 0x11/0x19 on clone chips (triggers auto-play-all at boot).
+  // Use 0x16 STOP at init + auto-stop after each track's exact duration.
+  sendDfpFrame(0x16, 0x00, 0x00);
+  delay(40);
+  setVoiceVolume(28);
+  delay(60);
+  uint8_t rx[12] = {0};
+  int nRx = queryDfp(0x48, 0x00, 0x00, rx, sizeof(rx), 0x00, 120);
+  if (nRx >= 10 && rx[3] == 0x48) {
+    _dfpOk = true;
+    _dfpFiles = rx[6];
+  }
 }
 
 void SafetySystem::update() {
   uint32_t now = millis();
   if (!_dfpInited && _dfpTxPin >= 0 && (now - _beginMs >= 1400)) {
     ensureDfpInit();
+  }
+  if (_autoStopAtMs != 0 && static_cast<int32_t>(now - _autoStopAtMs) >= 0) {
+    _autoStopAtMs = 0;
+    sendDfpFrame(0x16, 0x00, 0x00); // Stop after 1 track so clone chips don't play entire SD card
   }
 
   if (now - _lastPollMs >= 25) {
@@ -100,9 +116,9 @@ void SafetySystem::update() {
     if (_pirPin >= 0) {
       _pirActive = (digitalRead(_pirPin) == HIGH);
     }
-    if (_radarPin >= 0) {
-      _radarHuman = (digitalRead(_radarPin) == HIGH);
-    }
+    bool outHigh = (_radarPin >= 0) && (digitalRead(_radarPin) == HIGH);
+    bool uartHuman = _radarUartOk && (now - _radarLastUartMs < 2500) && (_radarState > 0);
+    _radarHuman = outHigh || uartHuman;
   }
 
   if (_vbatPin >= 0 && now - _lastVbatMs >= 500) {
@@ -215,15 +231,62 @@ void SafetySystem::setVoiceVolume(uint8_t vol0to30) {
   sendDfpFrame(0x06, 0x00, v);
 }
 
+uint32_t SafetySystem::getTrackDurationMs(uint16_t track) {
+  static const uint16_t DUR_MS[19] = {
+      3624, 6048, 5016, 5400, 4584, // 0001..0005
+      2808, 2040, 3048, 2976, 3192, // 0006..0010
+      1560, 1608, 1560, 1584, 1872, // 0011..0015 (1k..20k)
+      1848, 1944, 1992, 1992        // 0016..0019 (50k..500k)
+  };
+  if (track >= 1 && track <= 19) {
+    return DUR_MS[track - 1];
+  }
+  return 4000;
+}
+
 void SafetySystem::playVoiceTrack(uint16_t track, uint32_t cooldownMs, uint8_t cmd) {
   uint32_t now = millis();
-  if (track == _lastTrack && (now - _lastVoiceMs < cooldownMs)) {
-    return;
+  // Prevent any automatic track from interrupting another track mid-playback (<4000ms),
+  // while manual tests (cooldownMs <= 500ms) still trigger promptly.
+  if (_lastVoiceMs > 0) {
+    if (cooldownMs > 500 && (now - _lastVoiceMs < 4000)) {
+      return;
+    }
+    if (track == _lastTrack && (now - _lastVoiceMs < cooldownMs)) {
+      return;
+    }
   }
   ensureDfpInit();
   _lastTrack = track;
   _lastVoiceMs = now;
+  _autoStopAtMs = now + getTrackDurationMs(track) + 280;
   sendDfpFrame(cmd, static_cast<uint8_t>((track >> 8) & 0xFF),
                static_cast<uint8_t>(track & 0xFF));
+}
+
+void SafetySystem::pollRadarUart(Stream &s) {
+  while (s.available() > 0) {
+    uint8_t b = static_cast<uint8_t>(s.read());
+    if (_radarIdx == 0) {
+      if (b == 0xAA) _radarBuf[_radarIdx++] = b;
+    } else if (_radarIdx == 1) {
+      if (b == 0xAA) _radarBuf[_radarIdx++] = b;
+      else _radarIdx = (b == 0xAA) ? 1 : 0;
+    } else {
+      _radarBuf[_radarIdx++] = b;
+      if (_radarIdx >= 7) {
+        if (_radarBuf[5] == 0x55 && _radarBuf[6] == 0x55) {
+          _radarState = _radarBuf[2];
+          _radarDistCm = static_cast<uint16_t>(_radarBuf[3]) |
+                         (static_cast<uint16_t>(_radarBuf[4]) << 8);
+          _radarUartOk = true;
+          _radarLastUartMs = millis();
+          bool outHigh = (_radarPin >= 0) && (digitalRead(_radarPin) == HIGH);
+          _radarHuman = outHigh || (_radarState > 0);
+        }
+        _radarIdx = 0;
+      }
+    }
+  }
 }
 

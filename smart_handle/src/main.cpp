@@ -93,6 +93,7 @@ static uint8_t g_handleBatPct = 100;
 
 static bool g_sosActive = false;
 static uint32_t g_sosPressStartMs = 0;
+static int g_btnAActiveLevel = LOW;
 static bool g_micReady = false;
 static bool g_ampReady = false;
 static float g_micRms = 0.0f;
@@ -274,8 +275,10 @@ static uint8_t readHandleBatteryPct() {
 
 static void triggerServerHook(const char *path) {
   if (WiFi.status() != WL_CONNECTED) return;
+  if (String(VISION_BASE_URL).indexOf("192.168.1.100") >= 0) return;
   HTTPClient http;
-  http.setTimeout(1200);
+  http.setConnectTimeout(250);
+  http.setTimeout(350);
   String url = String(VISION_BASE_URL) + path;
   if (http.begin(url)) {
     int code = http.POST("{}");
@@ -292,7 +295,7 @@ static void triggerServerHook(const char *path) {
 // ============================================================================
 static void updateHapticsAndBuzzers() {
   uint32_t now = millis();
-  bool linkDown = g_paired && (now - g_lastRxMs > 1000);
+  bool linkDown = g_paired && (now - g_lastRxMs > 2500);
   if (linkDown) {
     g_failsafe = true;
   }
@@ -354,7 +357,7 @@ static void updateLcd() {
 
   if (g_failsafe) {
     g_lcd.printLine(0, "!! LOST LINK !!");
-    g_lcd.printLine(1, "FAILSAFE > 1.0s");
+    g_lcd.printLine(1, "FAILSAFE > 2.5s");
     return;
   }
   if (g_sosActive) {
@@ -401,6 +404,8 @@ void setup() {
   pinMode(PIN_BTN_B, INPUT_PULLUP);
   pinMode(PIN_BTN_C, INPUT_PULLUP);
   pinMode(PIN_BTN_D, INPUT_PULLUP);
+  delay(10);
+  g_btnAActiveLevel = (digitalRead(PIN_BTN_A) == LOW) ? HIGH : LOW;
 #if ENABLE_HANDLE_HAPTICS
   pinMode(PIN_VIB_L, OUTPUT); digitalWrite(PIN_VIB_L, LOW);
   pinMode(PIN_VIB_R, OUTPUT); digitalWrite(PIN_VIB_R, LOW);
@@ -431,7 +436,7 @@ void setup() {
 
   WiFi.mode(WIFI_STA);
   WiFi.setSleep(false);
-  WiFi.setTxPower(WIFI_POWER_15dBm);
+  WiFi.setTxPower(WIFI_POWER_19_5dBm);
   if (String(HANDLE_WIFI_SSID) != "TEN_WIFI_CO_INTERNET") {
     WiFi.begin(HANDLE_WIFI_SSID, HANDLE_WIFI_PASS);
     uint32_t t0 = millis();
@@ -461,8 +466,10 @@ void setup() {
   }
   g_robotTelem.ussCm[0] = 999;
   g_robotTelem.ussCm[1] = 999;
-  Serial.printf("[INFO] Handle MAC=%s | Channel=%d\n",
-                WiFi.macAddress().c_str(), static_cast<int>(WiFi.channel()));
+  Serial.printf("[INFO] Handle MAC=%s | Channel=%d | D13(BtnA) boot=%s -> active=%s\n",
+                WiFi.macAddress().c_str(), static_cast<int>(WiFi.channel()),
+                (g_btnAActiveLevel == HIGH) ? "LOW" : "HIGH",
+                (g_btnAActiveLevel == HIGH) ? "HIGH" : "LOW");
   Serial.println(F("[CMD] Type: info | mic | tone | sos"));
 }
 
@@ -539,12 +546,28 @@ void loop() {
   bool joyClick = (digitalRead(PIN_JOY_SW) == LOW);
 
   // Group 3: 4 Diamond Buttons (A, B, C, D)
-  bool btnA = (digitalRead(PIN_BTN_A) == LOW); // Hold: Xiaozhi AI voice
-  static bool prevB = false, prevC = false, prevD = false;
+  static bool initBtns = false;
+  static bool prevA = false, prevB = false, prevC = false, prevD = false;
+  static uint32_t lastAMs = 0;
+  bool curA = (digitalRead(PIN_BTN_A) == g_btnAActiveLevel); // D13: auto-calibrated idle polarity
   bool curB = (digitalRead(PIN_BTN_B) == LOW);
   bool curC = (digitalRead(PIN_BTN_C) == LOW);
   bool curD = (digitalRead(PIN_BTN_D) == LOW);
-
+  if (!initBtns) {
+    initBtns = true;
+    prevA = curA; prevB = curB; prevC = curC; prevD = curD;
+  }
+  if (curA != prevA && (now - lastAMs >= 50)) {
+    lastAMs = now;
+    prevA = curA;
+    if (curA) {
+      playAmpTone(1046.0f, 100);
+      Serial.println(F("[BTN A - D13] ON -> Trigger AI/Voice ACK"));
+    } else {
+      Serial.println(F("[BTN A - D13] OFF"));
+    }
+  }
+  bool btnA = curA;
   if (curB && !prevB) {
     g_opMode = (g_opMode == OP_GUIDE_AUTO) ? OP_GUARD_STAY : OP_GUIDE_AUTO;
     g_sosActive = false; // Allow clearing SOS with Mode switch
@@ -570,6 +593,21 @@ void loop() {
   }
   prevD = curD;
 
+  // Auto-hunt Robot Dog's active Wi-Fi/ESP-NOW channel if not paired (>6s after boot) or link lost >3.5s
+  static uint32_t lastHuntMs = 0;
+  static uint8_t huntIdx = 0;
+  static const uint8_t HUNT_CHS[] = {11, 1, 6, 2, 3, 4, 5, 7, 8, 9, 10, 12, 13};
+  bool needHunt = (!g_paired && now > 6000) || (g_failsafe && (now - g_lastRxMs > 3500));
+  if (needHunt && (now - lastHuntMs >= 450)) {
+    lastHuntMs = now;
+    if (WiFi.status() == WL_CONNECTED) {
+      WiFi.disconnect(false);
+    }
+    uint8_t ch = HUNT_CHS[huntIdx % sizeof(HUNT_CHS)];
+    huntIdx++;
+    esp_wifi_set_channel(ch, WIFI_SECOND_CHAN_NONE);
+  }
+
   // Send ESP-NOW packet every 50ms (<0.2s latency)
   if (now - g_lastTxMs >= 50) {
     g_lastTxMs = now;
@@ -581,11 +619,13 @@ void loop() {
     tx.speedScale = g_speedScale;
     tx.opMode = g_opMode;
     tx.handleBatPct = g_handleBatPct;
+    tx.micRms = static_cast<uint8_t>(constrain(static_cast<int>(g_micRms + 0.5f), 0, 100));
 
     uint8_t fl = HFLAG_NONE;
     if (g_sosActive) fl |= HFLAG_SOS;
     if (joyClick) fl |= HFLAG_CONFIRM;
     if (btnA) fl |= HFLAG_AI_ASK;
+    if (curB) fl |= HFLAG_BTN_B;
     if (curC) fl |= HFLAG_OCR_REQ;
     if (curD) fl |= HFLAG_STAT_REQ;
     tx.flags = fl;

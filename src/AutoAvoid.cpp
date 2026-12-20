@@ -5,6 +5,7 @@ static constexpr float AVOID_DIST_CM = 28.0f;    // Obstacle trigger threshold (
 static constexpr float CLEAR_DIST_CM = 42.0f;    // Clearance threshold for timed fallback
 static constexpr float TARGET_TURN_DEG = 85.0f;  // Stop at ~85 deg so inertia settles near 90 deg
 static constexpr uint32_t CHECK_MS = 50;         // Evaluate every 50 ms for accurate yaw stop
+static constexpr uint32_t PRE_STAND_MS = 950;    // Allow smooth STAND posture before walking
 static constexpr uint32_t BACK_MS = 1200;        // Always back up first for 1.2 s
 static constexpr uint32_t MIN_TURN_MS = 600;     // Guard against vibration spikes at turn start
 static constexpr uint32_t FALLBACK_TURN_MS = 4500; // Fallback timed turn (~90 deg) if IMU unavailable
@@ -35,19 +36,33 @@ void AutoAvoid::setEnabled(bool enabled) {
   _triggerSide = 0;
   _stateStartMs = millis();
   if (_enabled) {
-    _state = State::WALKING;
-    _dog.setMode(RobotMode::WALK_FWD);
-    Serial.println(F("[AUTO] Obstacle avoidance ENABLED (90 deg Gyro-Z turn) -> WALK_FWD"));
+    if (!_dog.isEnabled() || _dog.getMode() != RobotMode::POSE) {
+      _dog.moveToStand(900);
+      _dog.setBalanceEnabled(true);
+      _state = State::PRE_STAND;
+      Serial.println(F("[AUTO] Obstacle avoidance ENABLED -> STANDING first (950ms)..."));
+    } else {
+      _state = State::WALKING;
+      _dog.setMode(RobotMode::WALK_FWD);
+      Serial.println(F("[AUTO] Obstacle avoidance ENABLED (90 deg Gyro-Z turn) -> WALK_FWD"));
+    }
   } else {
     _state = State::OFF;
     Serial.println(F("[AUTO] Obstacle avoidance DISABLED"));
   }
 }
 
+void AutoAvoid::setExternalObstacle(bool blocked, int8_t dirHint) {
+  _extBlocked = blocked;
+  _extDirHint = dirHint;
+}
+
 const char *AutoAvoid::getStateName() const {
   switch (_state) {
   case State::OFF:
     return "OFF";
+  case State::PRE_STAND:
+    return "STAND";
   case State::WALKING:
     return "WALK";
   case State::BACKING:
@@ -73,11 +88,20 @@ void AutoAvoid::update() {
   float distR = _uss.getRightCm();
   uint32_t elapsed = now - _stateStartMs;
 
-  if (_state == State::WALKING) {
-    bool leftBlocked = (distL < AVOID_DIST_CM);
-    bool rightBlocked = (distR < AVOID_DIST_CM);
+  if (_state == State::PRE_STAND) {
+    if (elapsed >= PRE_STAND_MS) {
+      _state = State::WALKING;
+      _stateStartMs = now;
+      _hitCount = 0;
+      _dog.setMode(RobotMode::WALK_FWD);
+      Serial.println(F("[AUTO] Stand ready -> WALK_FWD"));
+    }
+  } else if (_state == State::WALKING) {
+    bool leftBlocked = (distL < AVOID_DIST_CM) || (_extBlocked && _extDirHint < 0);
+    bool rightBlocked = (distR < AVOID_DIST_CM) || (_extBlocked && _extDirHint > 0);
+    bool anyBlocked = leftBlocked || rightBlocked || _extBlocked;
 
-    if (leftBlocked || rightBlocked) {
+    if (anyBlocked) {
       _hitCount++;
       if (_hitCount >= 3) { // 3 consecutive checks (~150 ms) to reject noise
         _hitCount = 0;
@@ -86,14 +110,19 @@ void AutoAvoid::update() {
           _triggerSide = -1; // Left blocked
         } else if (rightBlocked && !leftBlocked) {
           _triggerSide = 1; // Right blocked
+        } else if (distL < distR - 4.0f) {
+          _triggerSide = -1;
+        } else if (distR < distL - 4.0f) {
+          _triggerSide = 1;
         } else {
-          _triggerSide = (distL < distR) ? -1 : 1;
+          _triggerSide = (_extDirHint <= 0) ? -1 : 1;
         }
         // ALWAYS back up first in every obstacle case
         _state = State::BACKING;
         _stateStartMs = now;
         _dog.setMode(RobotMode::WALK_BACK);
-        Serial.printf("[AUTO] Obstacle (L=%.0f R=%.0f) -> BACK first\n", distL, distR);
+        Serial.printf("[AUTO] Obstacle (L=%.0f R=%.0f Ext=%d) -> BACK first\n",
+                      distL, distR, _extBlocked ? 1 : 0);
       }
     } else {
       _hitCount = 0;

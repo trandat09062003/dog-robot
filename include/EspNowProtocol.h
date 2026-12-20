@@ -19,7 +19,8 @@ enum HandleFlags : uint8_t {
   HFLAG_CONFIRM   = 0x02, // Nhan truc Joystick SW
   HFLAG_AI_ASK    = 0x04, // Nut A: Dang hoi Xiaozhi AI
   HFLAG_OCR_REQ   = 0x08, // Nut C: Yeu cau chup OCR / Doc tien
-  HFLAG_STAT_REQ  = 0x10  // Nut D: Yeu cau kiem tra trang thai
+  HFLAG_STAT_REQ  = 0x10, // Nut D: Yeu cau kiem tra trang thai
+  HFLAG_BTN_B     = 0x20  // Nut B: Dang bam doi che do
 };
 
 enum RobotFlags : uint8_t {
@@ -42,6 +43,7 @@ struct HandleToRobotPacket {
   uint8_t opMode;       // DogOpMode (0: GUIDE_AUTO, 1: GUARD_STAY)
   uint8_t flags;        // HandleFlags bitmask
   uint8_t handleBatPct; // 0..100% pin Tay cam
+  uint8_t micRms;       // 0..100 muc am thanh Mic INMP441 tren Tay cam
 };
 
 struct RobotToHandlePacket {

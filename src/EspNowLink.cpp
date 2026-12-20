@@ -70,7 +70,7 @@ void EspNowLink::update(const RobotToHandlePacket &txPkt) {
     return;
   }
   uint32_t now = millis();
-  if (_paired && (now - _lastRxMs > 1000)) {
+  if (_paired && (now - _lastRxMs > 2500)) {
     _failsafe = true;
   }
 
