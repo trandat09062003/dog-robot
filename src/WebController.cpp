@@ -347,14 +347,14 @@ static const char INDEX_HTML[] PROGMEM = R"rawliteral(
       <div class="card">
         <h3>Test 5 Nút Bấm &amp; Micro INMP441 trên Tay cầm</h3>
         <div class="grid" style="margin-bottom:8px">
-          <div id="btnAInd" class="btn-ind" style="border-color:#0284c7">Nút A (13) · Xanh biển<br>AI / Mic</div>
+          <div id="btnAInd" class="btn-ind" style="border-color:#64748b">Nút A (13) · Đen<br>AI / Mic</div>
           <div id="btnBInd" class="btn-ind" style="border-color:#eab308">Nút B (14) · Vàng<br>Đổi Mode</div>
           <div id="btnCInd" class="btn-ind" style="border-color:#e2e8f0">Nút C (16) · Trắng<br>Quét tiền</div>
           <div id="btnDInd" class="btn-ind" style="border-color:#22c55e">Nút D (17) · Xanh lá<br>Pin / Link</div>
           <div id="btnSosInd" class="btn-ind" style="border-color:#a855f7">Nút SOS (33) · Tím<br>Khẩn cấp</div>
         </div>
         <div class="stat-k" style="margin-bottom:8px;padding:6px 8px;background:#0f172a;border:1px solid #334155;border-radius:6px">
-          Ghi chú màu nút Tay cầm: <b>Xanh nước biển = 13</b> · <b>Vàng = 14</b> · <b>Trắng = 16</b> · <b>Xanh lá cây = 17</b> · <b>Tím = SOS (33)</b>
+          Ghi chú màu nút Tay cầm: <b>Đen = 13</b> · <b>Vàng = 14</b> · <b>Trắng = 16</b> · <b>Xanh lá cây = 17</b> · <b>Tím = SOS (33)</b>
         </div>
         <div class="stat-box">
           <div class="lbl"><span class="stat-k">Micro INMP441 (SCK=18, WS=19, SD=23)</span><b id="hMicState">--</b></div>
