@@ -1,0 +1,859 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sơ Đồ Nối Chân Full — Robot Chó Nova SM3 + ESP32-CAM (OV3660) + Tay Cầm Thông Minh + Mic INMP441</title>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --surface: #131c31;
+      --surface-2: #1b2742;
+      --surface-3: #243356;
+      --border: #2e3f66;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --vision: #ec4899;
+      --audio: #22c55e;
+      --i2c: #a855f7;
+      --uart: #f59e0b;
+      --uss: #06b6d4;
+      --servo: #3b82f6;
+      --handle: #fb923c;
+      --power5: #ef4444;
+      --power3: #eab308;
+      --gnd: #64748b;
+      --danger: #f43f5e;
+      --warn: #fbbf24;
+      --ok: #34d399;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+      background: radial-gradient(circle at top right, #16223d 0%, var(--bg) 55%);
+      color: var(--text);
+      line-height: 1.55;
+      padding: 20px;
+      min-height: 100vh;
+    }
+
+    .container { max-width: 1460px; margin: 0 auto; }
+
+    header {
+      background: linear-gradient(135deg, #16213a 0%, #0f172a 100%);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 20px 24px;
+      margin-bottom: 18px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 16px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+    }
+
+    .brand h1 { font-size: 1.45rem; font-weight: 700; color: var(--accent); }
+    .brand p { color: var(--muted); font-size: 0.9rem; margin-top: 4px; }
+
+    .badge-row { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 10px; }
+    .pill {
+      display: inline-flex; align-items: center; gap: 6px;
+      font-size: 0.76rem; font-weight: 600; padding: 4px 10px;
+      border-radius: 999px; background: var(--surface-2);
+      border: 1px solid var(--border); color: var(--text);
+    }
+
+    .tabs { display: flex; flex-wrap: wrap; gap: 8px; }
+    .tab-btn {
+      background: var(--surface-2); color: var(--text);
+      border: 1px solid var(--border); padding: 9px 14px;
+      border-radius: 10px; cursor: pointer; font-weight: 600;
+      font-size: 0.85rem; transition: all 0.18s ease;
+    }
+    .tab-btn:hover { border-color: var(--accent); transform: translateY(-1px); }
+    .tab-btn.active {
+      background: var(--accent); color: #08101f;
+      border-color: var(--accent); box-shadow: 0 4px 14px rgba(56, 189, 248, 0.35);
+    }
+
+    .tab-content { display: none; animation: fadeIn 0.2s ease; }
+    .tab-content.active { display: block; }
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 20px 24px;
+      margin-bottom: 20px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+    }
+    .card h2 {
+      font-size: 1.15rem; color: var(--accent);
+      margin-bottom: 14px; display: flex; align-items: center; gap: 10px;
+    }
+    .card h3 { font-size: 1rem; color: #e2e8f0; margin: 14px 0 8px; }
+
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(460px, 1fr)); gap: 20px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 16px; }
+
+    .legend {
+      display: flex; flex-wrap: wrap; gap: 10px 16px;
+      padding: 11px 16px; background: var(--surface-2);
+      border: 1px solid var(--border); border-radius: 10px;
+      margin-bottom: 18px; font-size: 0.82rem;
+    }
+    .legend-item { display: flex; align-items: center; gap: 7px; }
+    .dot { width: 11px; height: 11px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
+
+    .alert {
+      border-radius: 10px; padding: 12px 16px; margin: 12px 0;
+      font-size: 0.89rem; border-left: 4px solid; background: var(--surface-2);
+    }
+    .alert-danger { border-color: var(--danger); background: rgba(244, 63, 94, 0.1); }
+    .alert-warn { border-color: var(--warn); background: rgba(251, 191, 36, 0.1); }
+    .alert-ok { border-color: var(--ok); background: rgba(52, 211, 153, 0.1); }
+    .alert-info { border-color: var(--accent); background: rgba(56, 189, 248, 0.1); }
+    .alert strong { display: block; margin-bottom: 4px; }
+
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.86rem; margin-top: 8px; }
+    th, td { padding: 9px 11px; text-align: left; border-bottom: 1px solid var(--border); vertical-align: top; }
+    th { background: var(--surface-2); color: var(--accent); font-weight: 600; white-space: nowrap; }
+    tr:hover td { background: rgba(56, 189, 248, 0.05); }
+
+    code {
+      font-family: 'Cascadia Code', 'Fira Code', Consolas, monospace;
+      font-size: 0.84em; padding: 2px 6px; border-radius: 5px;
+      background: var(--surface-3); border: 1px solid var(--border);
+      color: #f8fafc; white-space: nowrap;
+    }
+
+    .tag {
+      display: inline-block; padding: 2px 7px; border-radius: 6px;
+      font-size: 0.73rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.02em;
+    }
+    .t-i2c { background: rgba(168, 85, 247, 0.2); color: #d8b4fe; border: 1px solid #a855f7; }
+    .t-uart { background: rgba(245, 158, 11, 0.2); color: #fde68a; border: 1px solid #f59e0b; }
+    .t-audio { background: rgba(34, 197, 94, 0.2); color: #bbf7d0; border: 1px solid #22c55e; }
+    .t-vision { background: rgba(236, 72, 153, 0.2); color: #fbcfe8; border: 1px solid #ec4899; }
+    .t-uss { background: rgba(6, 182, 212, 0.2); color: #a5f3fc; border: 1px solid #06b6d4; }
+    .t-handle { background: rgba(251, 146, 60, 0.2); color: #fed7aa; border: 1px solid #fb923c; }
+    .t-pwr5 { background: rgba(239, 68, 68, 0.2); color: #fecaca; border: 1px solid #ef4444; }
+    .t-pwr3 { background: rgba(234, 179, 8, 0.2); color: #fef08a; border: 1px solid #eab308; }
+    .t-gnd { background: rgba(100, 116, 139, 0.25); color: #cbd5e1; border: 1px solid #64748b; }
+    .t-warn { background: rgba(244, 63, 94, 0.2); color: #fda4af; border: 1px solid #f43f5e; }
+    .t-free { background: rgba(148, 163, 184, 0.12); color: #94a3b8; border: 1px dashed #475569; }
+
+    /* Interactive Board Pinout */
+    .board-stage {
+      display: flex; justify-content: center; align-items: stretch;
+      gap: 14px; flex-wrap: wrap; margin: 14px 0;
+    }
+    .pin-col {
+      flex: 1; min-width: 290px; max-width: 455px;
+      display: flex; flex-direction: column; gap: 6px;
+    }
+    .pin-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      background: var(--surface-2); border: 1px solid var(--border);
+      border-radius: 8px; padding: 6px 10px; font-size: 0.81rem;
+      transition: transform 0.12s, border-color 0.12s;
+    }
+    .pin-row:hover { border-color: var(--accent); transform: translateX(2px); }
+    .pin-row.left-col { flex-direction: row-reverse; text-align: right; }
+    .pin-row.left-col:hover { transform: translateX(-2px); }
+
+    .pin-num {
+      font-family: Consolas, monospace; font-weight: 700;
+      padding: 2px 7px; border-radius: 5px; min-width: 62px; text-align: center;
+      background: #0f172a; border: 1px solid var(--border); color: #f8fafc; flex-shrink: 0;
+    }
+    .pin-desc { color: #cbd5e1; flex: 1; }
+
+    .pcb-chip {
+      width: 174px; min-height: 410px;
+      background: linear-gradient(180deg, #0d1526 0%, #15213b 100%);
+      border: 2px solid #475569; border-radius: 14px;
+      display: flex; flex-direction: column; align-items: center; justify-content: space-between;
+      padding: 18px 12px; position: relative;
+      box-shadow: inset 0 0 24px rgba(0, 0, 0, 0.6); flex-shrink: 0;
+    }
+    .pcb-shield {
+      width: 114px; height: 116px;
+      background: linear-gradient(145deg, #cbd5e1, #94a3b8);
+      border-radius: 6px; color: #0f172a; font-weight: 800; font-size: 0.75rem;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      text-align: center; box-shadow: 0 3px 10px rgba(0, 0, 0, 0.5);
+    }
+
+    .cam-lens {
+      width: 78px; height: 78px; border-radius: 10px;
+      background: #1e293b; border: 2px solid #94a3b8;
+      display: flex; align-items: center; justify-content: center;
+    }
+    .cam-lens::after {
+      content: ""; width: 34px; height: 34px; border-radius: 50%;
+      background: radial-gradient(circle at 35% 35%, #38bdf8, #0f172a 70%);
+      border: 4px solid #334155;
+    }
+
+    .mic-pcb {
+      width: 170px; height: 170px; border-radius: 50%;
+      background: radial-gradient(circle, #18181b 60%, #a16207 95%);
+      border: 3px solid #eab308; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; gap: 6px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5); flex-shrink: 0; margin: auto 0;
+    }
+    .mic-hole { width: 22px; height: 22px; border-radius: 50%; background: #09090b; border: 3px solid #ca8a04; }
+
+    /* Diamond Buttons Graphic */
+    .handle-ergo {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 16px; margin: 14px 0;
+    }
+    .ergo-card {
+      background: var(--surface-2); border: 1px solid var(--border);
+      border-radius: 12px; padding: 16px;
+    }
+    .diamond-pad {
+      display: grid; grid-template-columns: repeat(3, 64px); grid-template-rows: repeat(3, 56px);
+      gap: 8px; justify-content: center; align-items: center; margin: 10px auto;
+    }
+    .d-btn {
+      width: 64px; height: 52px; border-radius: 12px;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      font-weight: 800; font-size: 0.78rem; color: #fff; border: 2px solid rgba(255,255,255,0.25);
+    }
+
+    .svg-box {
+      background: #090f1d; border: 1px solid var(--border);
+      border-radius: 12px; padding: 12px; overflow-x: auto;
+    }
+
+    .filter-bar { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; align-items: center; }
+    input[type="search"] {
+      background: var(--surface-2); border: 1px solid var(--border); color: var(--text);
+      padding: 8px 14px; border-radius: 8px; min-width: 280px; font-size: 0.9rem; outline: none;
+    }
+    input[type="search"]:focus { border-color: var(--accent); }
+
+    pre {
+      background: #090f1d; border: 1px solid var(--border); border-radius: 10px;
+      padding: 14px 16px; overflow-x: auto;
+      font-family: 'Cascadia Code', Consolas, monospace; font-size: 0.82rem; line-height: 1.5; color: #e2e8f0;
+    }
+
+    .btn-sm {
+      background: var(--surface-3); color: var(--text); border: 1px solid var(--border);
+      padding: 6px 12px; border-radius: 7px; cursor: pointer; font-size: 0.8rem; font-weight: 600;
+    }
+    .btn-sm:hover { border-color: var(--accent); color: var(--accent); }
+
+    .checklist { list-style: none; display: flex; flex-direction: column; gap: 9px; }
+    .checklist li {
+      background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px;
+      padding: 10px 14px; display: flex; align-items: flex-start; gap: 12px; cursor: pointer; font-size: 0.89rem;
+    }
+    .checklist input[type="checkbox"] { width: 18px; height: 18px; margin-top: 2px; accent-color: var(--ok); cursor: pointer; }
+    .checklist li.checked { opacity: 0.6; text-decoration: line-through; }
+
+    .servo-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+    .leg-box { background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; padding: 14px; }
+    .leg-box h4 { color: var(--accent); margin-bottom: 8px; font-size: 0.95rem; }
+
+    @media print {
+      body { background: #fff; color: #000; padding: 0; }
+      .tabs, .btn-sm, .filter-bar { display: none !important; }
+      .tab-content { display: block !important; page-break-inside: avoid; }
+      .card { border: 1px solid #ccc; box-shadow: none; background: #fff; color: #000; }
+      th { background: #eee; color: #000; }
+      code { background: #f1f5f9; color: #000; border-color: #ccc; }
+    }
+    @media (max-width: 760px) {
+      .grid-2 { grid-template-columns: 1fr; }
+      .pcb-chip { display: none; }
+    }
+  </style>
+</head>
+<body>
+<div class="container">
+  <header>
+    <div class="brand">
+      <h1>Sơ Đồ Nối Chân Full Toàn Hệ Thống — Robot Chó Dẫn Đường (Nova SM3)</h1>
+      <p>3 Bo Vi Xử Lý: <strong>ESP32 #1 (Robot Chó)</strong> + <strong>ESP32-CAM OV3660 (Thị Giác)</strong> + <strong>ESP32 #2 (Tay Cầm + Mic INMP441)</strong></p>
+      <div class="badge-row">
+        <span class="pill">Robot: LU9685 + MPU6050 + 4×HC-SR04 + PIR + 2×IR + Chữ U + GPS + DFPlayer</span>
+        <span class="pill" style="border-color: var(--vision);">Vision: ESP32-CAM OV3660</span>
+        <span class="pill" style="border-color: var(--handle);">Tay cầm: SOS + Joystick + 4 Nút + INMP441 + MAX98357A + 2 Rung + 2 Còi + LCD1602</span>
+      </div>
+    </div>
+    <div class="tabs" role="tablist">
+      <button class="tab-btn active" onclick="openTab('overview', this)">1. Tổng Quan &amp; Tra Chân</button>
+      <button class="tab-btn" onclick="openTab('robot-esp', this)">2. ESP32 #1: Robot Chó</button>
+      <button class="tab-btn" onclick="openTab('cam-esp', this)">3. ESP32-CAM (OV3660)</button>
+      <button class="tab-btn" onclick="openTab('handle-esp', this)">4. ESP32 #2: Tay Cầm &amp; Mic</button>
+      <button class="tab-btn" onclick="openTab('power-prot', this)">5. Nguồn &amp; Mạch Bảo Vệ</button>
+      <button class="tab-btn" onclick="openTab('checklist', this)">6. Checklist Lắp Ráp</button>
+    </div>
+  </header>
+
+  <div class="legend">
+    <div class="legend-item"><span class="dot" style="background: var(--i2c);"></span>I2C Bus (LU9685 / PCF8574 / MPU6050 / LCD1602)</div>
+    <div class="legend-item"><span class="dot" style="background: var(--uart);"></span>UART (ESP32-CAM / GPS / DFPlayer)</div>
+    <div class="legend-item"><span class="dot" style="background: var(--vision);"></span>ESP32-CAM OV3660</div>
+    <div class="legend-item"><span class="dot" style="background: var(--audio);"></span>I2S Audio (Mic INMP441 / Amp MAX98357A)</div>
+    <div class="legend-item"><span class="dot" style="background: var(--uss);"></span>Siêu âm / PIR / Chống rơi</div>
+    <div class="legend-item"><span class="dot" style="background: var(--handle);"></span>Nút nhấn / Joystick / Rung / Buzzer</div>
+    <div class="legend-item"><span class="dot" style="background: var(--power5);"></span>Nguồn 5V–6V</div>
+    <div class="legend-item"><span class="dot" style="background: var(--power3);"></span>Nguồn 3.3V / Đo Pin ADC1</div>
+    <div class="legend-item"><span class="dot" style="background: var(--gnd);"></span>GND Chung</div>
+  </div>
+
+  <!-- TAB 1: OVERVIEW -->
+  <section id="overview" class="tab-content active">
+    <div class="card">
+      <h2>Kiến Trúc 3 Node &amp; Giao Tiếp Không Dây ESP-NOW (&lt; 0.2s) / WiFi</h2>
+      <div class="alert alert-ok">
+        <strong>Thiết kế không xung đột chân &amp; không đụng ADC2-WiFi:</strong>
+        1) Mọi kênh đọc Analog (<code>VBAT</code> pin Robot <code>GPIO 36</code>, <code>VBAT</code> pin Tay cầm <code>GPIO 36</code>, Joystick <code>VRX 34 / VRY 35</code>) đều nằm trên <strong>ADC1</strong> để chạy ổn định khi bật WiFi/ESP-NOW.<br/>
+        2) Các cảm biến chống rơi (2× IR chân, 1× chữ U) được gom vào module mở rộng <strong>PCF8574 (I2C 0x20)</strong> ghép chung bus <code>25/26</code> với LU9685, giúp ESP32 #1 không bị thiếu GPIO và tránh toàn bộ chân strapping khi boot.<br/>
+        3) <strong>Mic INMP441 + Loa dẹt MAX98357A</strong> đặt trên <strong>ESP32 #2 (Tay cầm)</strong> để người khiếm thị ấn giữ Nút A nói trực tiếp và nghe phản hồi AI + % pin (Nút D) ngay tại tay.
+      </div>
+
+      <div class="svg-box">
+        <svg viewBox="0 0 1300 650" width="100%" style="min-width: 960px; display: block;">
+          <defs>
+            <marker id="m-uart" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="#f59e0b"/></marker>
+            <marker id="m-i2c" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="#a855f7"/></marker>
+            <marker id="m-aud" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="#22c55e"/></marker>
+            <marker id="m-rf" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="#38bdf8"/></marker>
+            <marker id="m-hnd" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="#fb923c"/></marker>
+          </defs>
+
+          <!-- NODE 1: ROBOT DOG -->
+          <rect x="20" y="25" width="560" height="390" rx="14" fill="#131c31" stroke="#38bdf8" stroke-width="2.5"/>
+          <text x="300" y="54" fill="#38bdf8" font-size="17" font-weight="bold" text-anchor="middle">THIẾT BỊ 1: ROBOT CHÓ (ESP32 #1 + ESP32-CAM)</text>
+          <line x1="40" y1="68" x2="560" y2="68" stroke="#2e3f66"/>
+
+          <!-- ESP32 #1 box -->
+          <rect x="40" y="85" width="250" height="310" rx="10" fill="#1b2742" stroke="#38bdf8" stroke-width="1.8"/>
+          <text x="165" y="108" fill="#f8fafc" font-size="14" font-weight="bold" text-anchor="middle">ESP32 #1 (Main Robot)</text>
+          <text x="54" y="132" fill="#d8b4fe" font-size="12">• I2C0: 25(SDA), 26(SCL)</text>
+          <text x="54" y="152" fill="#d8b4fe" font-size="12">• I2C1: 21(SDA), 22(SCL)</text>
+          <text x="54" y="172" fill="#a5f3fc" font-size="12">• USS1 Trước-T: 32(T), 35(E)</text>
+          <text x="54" y="192" fill="#a5f3fc" font-size="12">• USS2 Trước-P: 33(T), 34(E)</text>
+          <text x="54" y="212" fill="#bbf7d0" font-size="12">• Mic INMP441 : 18(SCK),19(WS),23(SD)</text>
+          <text x="54" y="232" fill="#a5f3fc" font-size="12">• USS3 Dự phòng: 4(T), 5(E)</text>
+          <text x="54" y="252" fill="#a5f3fc" font-size="12">• PIR Sau     : 39 (VN)</text>
+          <text x="54" y="272" fill="#fef08a" font-size="12">• Pin Robot   : 36 (VP ADC1)</text>
+          <text x="54" y="292" fill="#fde68a" font-size="12">• UART2 GPS   : 16(RX), 17(TX)</text>
+          <text x="54" y="312" fill="#fde68a" font-size="12">• UART1 CAM   : 27(RX), 14(TX)</text>
+          <text x="54" y="332" fill="#fde68a" font-size="12">• DFPlayer 3W : 23(TX), 13(RX)</text>
+          <text x="54" y="355" fill="#94a3b8" font-size="11">Nguồn: Buck 5V riêng + GND chung</text>
+          <text x="54" y="375" fill="#34d399" font-size="11">Khớp 100% RobotConfig.h</text>
+
+          <!-- Robot Peripherals -->
+          <rect x="325" y="85" width="235" height="72" rx="8" fill="#1b2742" stroke="#a855f7"/>
+          <text x="442" y="106" fill="#d8b4fe" font-size="13" font-weight="bold" text-anchor="middle">LU9685 (12 Servo) + PCF8574 (0x20)</text>
+          <text x="336" y="126" fill="#cbd5e1" font-size="11.5">• 12 Servo CH0..11 (Buck 5–6V 8A)</text>
+          <text x="336" y="144" fill="#a5f3fc" font-size="11.5">• P0:IR_L | P1:IR_R | P2:Chữ U | P3:BUSY</text>
+
+          <rect x="325" y="170" width="235" height="54" rx="8" fill="#1b2742" stroke="#a855f7"/>
+          <text x="442" y="191" fill="#d8b4fe" font-size="13" font-weight="bold" text-anchor="middle">MPU6050 IMU (Wire1 21/22)</text>
+          <text x="336" y="211" fill="#cbd5e1" font-size="11.5">• Tự cân bằng Roll/Pitch + Gyro-Z</text>
+
+          <rect x="325" y="236" width="235" height="62" rx="8" fill="#1b2742" stroke="#f59e0b"/>
+          <text x="442" y="257" fill="#fde68a" font-size="13" font-weight="bold" text-anchor="middle">GPS NEO-6M + DFPlayer (Loa 3W)</text>
+          <text x="336" y="276" fill="#cbd5e1" font-size="11.5">• GPS: 16/17 | DFPlayer: 15(1kΩ)/13</text>
+          <text x="336" y="291" fill="#94a3b8" font-size="11">• Phát chỉ dẫn &amp; cảnh báo đi xa người</text>
+
+          <rect x="325" y="310" width="235" height="85" rx="8" fill="#1b2742" stroke="#ec4899" stroke-width="2"/>
+          <text x="442" y="332" fill="#fbcfe8" font-size="13" font-weight="bold" text-anchor="middle">ESP32-CAM (OV3660)</text>
+          <text x="336" y="351" fill="#fde68a" font-size="11.5">• IO14(TX1)→27 | IO13(RX1)←14</text>
+          <text x="336" y="369" fill="#fbcfe8" font-size="11.5">• WiFi Stream :81 + POST Server AI</text>
+          <text x="336" y="385" fill="#fda4af" font-size="10.5">⚠ Cấm IO16 (PSRAM) &amp; IO12 (MTDI)</text>
+
+          <!-- Arrows inside Robot -->
+          <path d="M290,125 L320,125" stroke="#a855f7" stroke-width="2" marker-end="url(#m-i2c)"/>
+          <path d="M290,152 L320,195" stroke="#a855f7" stroke-width="2" marker-end="url(#m-i2c)"/>
+          <path d="M290,318 L320,265" stroke="#f59e0b" stroke-width="2" marker-end="url(#m-uart)"/>
+          <path d="M290,295 L320,350" stroke="#f59e0b" stroke-width="2" marker-end="url(#m-uart)"/>
+
+          <!-- ESP-NOW LINK -->
+          <path d="M580,220 L700,220" stroke="#38bdf8" stroke-width="3" stroke-dasharray="8,5" marker-end="url(#m-rf)"/>
+          <path d="M700,242 L580,242" stroke="#38bdf8" stroke-width="3" stroke-dasharray="8,5" marker-end="url(#m-rf)"/>
+          <rect x="590" y="170" width="102" height="42" rx="8" fill="#0f172a" stroke="#38bdf8"/>
+          <text x="641" y="188" fill="#38bdf8" font-size="12" font-weight="bold" text-anchor="middle">ESP-NOW</text>
+          <text x="641" y="204" fill="#94a3b8" font-size="10.5" text-anchor="middle">&lt;0.2s | FS 1s</text>
+
+          <!-- NODE 2: SMART HANDLE -->
+          <rect x="705" y="25" width="575" height="390" rx="14" fill="#131c31" stroke="#fb923c" stroke-width="2.5"/>
+          <text x="992" y="54" fill="#fed7aa" font-size="17" font-weight="bold" text-anchor="middle">THIẾT BỊ 2: TAY CẦM THÔNG MINH (ESP32 #2)</text>
+          <line x1="725" y1="68" x2="1260" y2="68" stroke="#2e3f66"/>
+
+          <rect x="725" y="85" width="265" height="310" rx="10" fill="#1b2742" stroke="#fb923c" stroke-width="1.8"/>
+          <text x="857" y="108" fill="#f8fafc" font-size="14" font-weight="bold" text-anchor="middle">ESP32 #2 (Smart Handle)</text>
+          <text x="738" y="132" fill="#fed7aa" font-size="12">• SOS Trigger (3s): GPIO 33</text>
+          <text x="738" y="152" fill="#fed7aa" font-size="12">• Joystick X/Y/SW : 34 / 35 / 32</text>
+          <text x="738" y="172" fill="#fed7aa" font-size="12">• Nút A (Xanh-AI) : GPIO 13</text>
+          <text x="738" y="192" fill="#fed7aa" font-size="12">• Nút B (Đỏ-Mode) : GPIO 14</text>
+          <text x="738" y="212" fill="#fed7aa" font-size="12">• Nút C (Lá-OCR)  : GPIO 16</text>
+          <text x="738" y="232" fill="#fed7aa" font-size="12">• Nút D (Vàng-Pin): GPIO 17</text>
+          <text x="738" y="252" fill="#bbf7d0" font-size="12">• Mic INMP441 I2S0: 18, 19, 23</text>
+          <text x="738" y="272" fill="#bbf7d0" font-size="12">• Loa MAX98357A   : 26, 25, 27</text>
+          <text x="738" y="292" fill="#d8b4fe" font-size="12">• LCD 1602 I2C    : 21, 22</text>
+          <text x="738" y="312" fill="#fed7aa" font-size="12">• Relay Rung L/R  : 4 / 5</text>
+          <text x="738" y="332" fill="#fed7aa" font-size="12">• Buzzer L/R      : 15 / 2</text>
+          <text x="738" y="352" fill="#fef08a" font-size="12">• Pin Tay cầm ADC1: 36 (VP)</text>
+          <text x="738" y="375" fill="#94a3b8" font-size="11">Pin Li-Ion 1S/2S + Buck/Boost 5V</text>
+
+          <!-- Handle Peripherals -->
+          <rect x="1020" y="85" width="240" height="90" rx="8" fill="#1b2742" stroke="#22c55e" stroke-width="2"/>
+          <text x="1140" y="106" fill="#bbf7d0" font-size="13" font-weight="bold" text-anchor="middle">ÂM THANH XIAOZHI AI</text>
+          <text x="1032" y="126" fill="#fef08a" font-size="11.5">• INMP441: VDD→3V3, L/R→GND</text>
+          <text x="1032" y="144" fill="#bbf7d0" font-size="11.5">  SCK→18, WS→19, SD→23</text>
+          <text x="1032" y="162" fill="#bbf7d0" font-size="11.5">• MAX98357A + Loa dẹt 4Ω 3W</text>
+
+          <rect x="1020" y="188" width="240" height="96" rx="8" fill="#1b2742" stroke="#fb923c"/>
+          <text x="1140" y="209" fill="#fed7aa" font-size="13" font-weight="bold" text-anchor="middle">ĐIỀU KHIỂN &amp; CẢNH BÁO</text>
+          <text x="1032" y="229" fill="#cbd5e1" font-size="11.5">• Trigger SOS (3s) + Joystick</text>
+          <text x="1032" y="247" fill="#cbd5e1" font-size="11.5">• 4 Nút Kim cương A/B/C/D</text>
+          <text x="1032" y="265" fill="#cbd5e1" font-size="11.5">• 2 Relay Rung + 2 Active Buzzer</text>
+
+          <rect x="1020" y="298" width="240" height="58" rx="8" fill="#1b2742" stroke="#a855f7"/>
+          <text x="1140" y="319" fill="#d8b4fe" font-size="13" font-weight="bold" text-anchor="middle">LCD 1602 (I2C 21/22)</text>
+          <text x="1032" y="339" fill="#cbd5e1" font-size="11.5">• GPS, 4 USS, Pin, Link ESP-NOW</text>
+
+          <path d="M990,260 L1016,135" stroke="#22c55e" stroke-width="2" marker-end="url(#m-aud)"/>
+          <path d="M990,190 L1016,230" stroke="#fb923c" stroke-width="2" marker-end="url(#m-hnd)"/>
+          <path d="M990,290 L1016,325" stroke="#a855f7" stroke-width="2" marker-end="url(#m-i2c)"/>
+
+          <!-- CLOUD / APP / SERVER LAYER -->
+          <rect x="20" y="450" width="1260" height="175" rx="14" fill="#131c31" stroke="#ec4899" stroke-width="2"/>
+          <text x="650" y="478" fill="#fbcfe8" font-size="16" font-weight="bold" text-anchor="middle">TẦNG SERVER XIAOZHI AI &amp; MOBILE APP (FLUTTER)</text>
+          <line x1="40" y1="490" x2="1260" y2="490" stroke="#2e3f66"/>
+
+          <rect x="45" y="508" width="380" height="100" rx="10" fill="#1b2742" stroke="#ec4899"/>
+          <text x="235" y="530" fill="#fbcfe8" font-size="13.5" font-weight="bold" text-anchor="middle">Vision &amp; Xiaozhi Server (vision_server.py)</text>
+          <text x="60" y="552" fill="#cbd5e1" font-size="12">• Nhận JPEG từ ESP32-CAM + Audio từ Nút A</text>
+          <text x="60" y="572" fill="#cbd5e1" font-size="12">• Nhận diện xe máy, dải phân cách, xe buýt, tiền VND</text>
+          <text x="60" y="592" fill="#94a3b8" font-size="11.5">• Trả JSON điều hướng &amp; Audio TTS về Tay cầm</text>
+
+          <rect x="455" y="508" width="390" height="100" rx="10" fill="#1b2742" stroke="#22c55e"/>
+          <text x="650" y="530" fill="#bbf7d0" font-size="13.5" font-weight="bold" text-anchor="middle">App Người Khiếm Thị (Accessibility)</text>
+          <text x="470" y="552" fill="#cbd5e1" font-size="12">• Nút lớn, tương phản cao, TalkBack/VoiceOver</text>
+          <text x="470" y="572" fill="#cbd5e1" font-size="12">• Vuốt chạm + Giọng nói tiếng Việt đặt lộ trình</text>
+          <text x="470" y="592" fill="#94a3b8" font-size="11.5">• TFLite Tiền mặt + OCR đơn thuốc độc lập</text>
+
+          <rect x="875" y="508" width="380" height="100" rx="10" fill="#1b2742" stroke="#38bdf8"/>
+          <text x="1065" y="530" fill="#38bdf8" font-size="13.5" font-weight="bold" text-anchor="middle">App Người Thân &amp; Tab Debug Giám Khảo</text>
+          <text x="890" y="552" fill="#cbd5e1" font-size="12">• Google Maps vị trí GPS thực + Stream MJPEG</text>
+          <text x="890" y="572" fill="#cbd5e1" font-size="12">• Chuông hú báo động SOS (giữ 3s) &amp; Failsafe (&gt;1s)</text>
+          <text x="890" y="592" fill="#94a3b8" font-size="11.5">• Đồ thị real-time Siêu âm, IMU Roll/Pitch, Pin</text>
+        </svg>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Bảng Tra Nhanh Toàn Bộ Chân Hệ Thống (3 Bo)</h2>
+      <div class="filter-bar">
+        <input type="search" id="globalSearch" placeholder="Tìm nhanh GPIO, module, nút bấm (vd: SOS, INMP441, PCF8574, 36, OV3660)..." oninput="filterTable('globalTable', this.value)" />
+      </div>
+      <div class="table-wrap">
+        <table id="globalTable">
+          <thead>
+            <tr><th>Bo Mạch</th><th>Chân Bo / Thiết Bị</th><th>Nối Tới</th><th>Loại Tín Hiệu</th><th>Ghi Chú Quan Trọng</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><strong>ESP32 #1 (Robot)</strong></td><td><code>GPIO 25 / 26</code></td><td>LU9685 <code>SDA/SCL</code> + PCF8574 <code>SDA/SCL</code></td><td><span class="tag t-i2c">I2C0 Wire</span></td><td>Bus I2C chung; kéo lên 3.3V bằng trở 4.7kΩ nếu dây dài</td></tr>
+            <tr><td><strong>ESP32 #1 (Robot)</strong></td><td><code>GPIO 21 / 22</code></td><td>MPU6050 <code>SDA / SCL</code></td><td><span class="tag t-i2c">I2C1 Wire1</span></td><td>Cấp nguồn 3.3V cho MPU6050</td></tr>
+            <tr><td><strong>ESP32 #1 (Robot)</strong></td><td><code>GPIO 32 / 35</code></td><td>HC-SR04 #1 (Trước Trái) <code>TRIG / ECHO</code></td><td><span class="tag t-uss">Siêu âm 1</span></td><td>ECHO qua cầu chia áp 1kΩ + 2kΩ xuống 3.3V</td></tr>
+            <tr><td><strong>ESP32 #1 (Robot)</strong></td><td><code>GPIO 33 / 34</code></td><td>HC-SR04 #2 (Trước Phải) <code>TRIG / ECHO</code></td><td><span class="tag t-uss">Siêu âm 2</span></td><td>ECHO qua cầu chia áp 1kΩ + 2kΩ xuống 3.3V</td></tr>
+            <tr><td><strong>ESP32 #1 (Robot)</strong></td><td><code>GPIO 18 / 19 / 23</code></td><td>Mic INMP441 <code>SCK / WS / SD</code></td><td><span class="tag t-audio">I2S0 Mic</span></td><td>Đã nối trên Robot để test; VDD→3V3, L/R→GND</td></tr>
+            <tr><td><strong>ESP32 #1 (Robot)</strong></td><td><code>GPIO 4 / 5</code></td><td>HC-SR04 #3 (Dự phòng) <code>TRIG / ECHO</code></td><td><span class="tag t-uss">Siêu âm 3</span></td><td>ECHO qua cầu chia áp 1kΩ + 2kΩ xuống 3.3V</td></tr>
+            <tr><td><strong>ESP32 #1 (Robot)</strong></td><td><code>GPIO 39 (VN)</code></td><td>Cảm biến PIR Sau <code>OUT</code></td><td><span class="tag t-uss">PIR Input</span></td><td>Hoạt động chế độ Bảo vệ (Nút B) &amp; góc khuất sau</td></tr>
+            <tr><td><strong>ESP32 #1 (Robot)</strong></td><td><code>GPIO 36 (VP)</code></td><td>Cầu chia áp Pin Robot (<code>VBAT</code>)</td><td><span class="tag t-pwr3">ADC1 Pin</span></td><td>Bắt buộc ADC1 để đo được khi bật WiFi/ESP-NOW</td></tr>
+            <tr><td><strong>ESP32 #1 (Robot)</strong></td><td><code>GPIO 16 / 17</code></td><td>GPS NEO-6M V2 <code>TX / RX</code></td><td><span class="tag t-uart">UART2 9600</span></td><td>GPS TX → GPIO 16 (RX2), GPS RX ← GPIO 17 (TX2)</td></tr>
+            <tr><td><strong>ESP32 #1 (Robot)</strong></td><td><code>GPIO 27 / 14</code></td><td>ESP32-CAM <code>IO14 (TX1) / IO13 (RX1)</code></td><td><span class="tag t-uart">UART1 115200</span></td><td>Nhận gói <code>$VIS,...</code> từ camera về robot</td></tr>
+            <tr><td><strong>ESP32 #1 (Robot)</strong></td><td><code>GPIO 15 / 13</code></td><td>DFPlayer Mini <code>RX(1kΩ) / TX</code></td><td><span class="tag t-uart">Serial 9600</span></td><td>Đấu nối tiếp trở 1kΩ vào chân RX DFPlayer để chống rè</td></tr>
+            <tr><td><strong>PCF8574 (0x20)</strong></td><td><code>P0 / P1 / P2 / P3</code></td><td>IR Chân Trái / IR Chân Phải / Chữ U / DFPlayer BUSY</td><td><span class="tag t-uss">Chống rơi</span></td><td>Cấp 3.3V cho PCF8574; đọc poll 10ms hoặc ngắt</td></tr>
+            <tr><td><strong>ESP32 #2 (Tay cầm)</strong></td><td><code>GPIO 21 / 22</code></td><td>LCD 1602 I2C <code>SDA / SCL</code></td><td><span class="tag t-i2c">I2C LCD</span></td><td>Nên dùng bộ chuyển mức 3.3V↔5V cho I2C LCD</td></tr>
+            <tr><td><strong>ESP32 #2 (Tay cầm)</strong></td><td><code>GPIO 18 / 19 / 23</code></td><td>Mic INMP441 <code>SCK / WS / SD</code></td><td><span class="tag t-audio">I2S0 RX</span></td><td><code>VDD→3V3</code> (CẤM 5V!), <code>L/R→GND</code></td></tr>
+            <tr><td><strong>ESP32 #2 (Tay cầm)</strong></td><td><code>GPIO 26 / 25 / 27</code></td><td>Amp MAX98357A <code>BCLK / LRC / DIN</code></td><td><span class="tag t-audio">I2S1 TX</span></td><td>Khuếch đại ra loa dẹt 4Ω 3W (trả lời AI &amp; đọc pin)</td></tr>
+            <tr><td><strong>ESP32 #2 (Tay cầm)</strong></td><td><code>GPIO 34 / 35 / 32</code></td><td>Joystick <code>VRX / VRY / SW</code></td><td><span class="tag t-handle">ADC1 + Click</span></td><td>Cấp 3.3V cho Joystick để VRX/VRY an toàn 0–3.3V</td></tr>
+            <tr><td><strong>ESP32 #2 (Tay cầm)</strong></td><td><code>GPIO 33</code></td><td>Nút Trigger <strong>SOS</strong> (Đỏ lớn)</td><td><span class="tag t-warn">SOS 3 giây</span></td><td>Nối giữa GPIO 33 và GND (<code>INPUT_PULLUP</code>)</td></tr>
+            <tr><td><strong>ESP32 #2 (Tay cầm)</strong></td><td><code>GPIO 13 / 14 / 16 / 17</code></td><td>4 Nút Kim cương: <code>A(AI) / B(Mode) / C(OCR) / D(Pin)</code></td><td><span class="tag t-handle">4 Nút Nhấn</span></td><td>Mỗi nút nối giữa GPIO và GND (<code>INPUT_PULLUP</code>)</td></tr>
+            <tr><td><strong>ESP32 #2 (Tay cầm)</strong></td><td><code>GPIO 4 / 5</code></td><td>Relay/MOSFET Mô-tơ Rung <code>Trái / Phải</code></td><td><span class="tag t-handle">Xúc giác</span></td><td>Có diode 1N4007 dập xung ngược song song mô-tơ</td></tr>
+            <tr><td><strong>ESP32 #2 (Tay cầm)</strong></td><td><code>GPIO 15 / 2</code></td><td>Active Buzzer <code>Trái / Phải</code></td><td><span class="tag t-handle">Còi báo</span></td><td>Kích qua transistor S8050 + trở 1kΩ bảo vệ chân GPIO</td></tr>
+            <tr><td><strong>ESP32 #2 (Tay cầm)</strong></td><td><code>GPIO 36 (VP)</code></td><td>Cầu chia áp Pin Tay cầm (<code>VBAT</code>)</td><td><span class="tag t-pwr3">ADC1 Pin</span></td><td>Đọc % pin tay cầm cho Nút D &amp; App</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 2: ROBOT DOG ESP32 #1 -->
+  <section id="robot-esp" class="tab-content">
+    <div class="card">
+      <h2>ESP32 #1 (Robot Chó) — Sơ Đồ Đấu Chân Chi Tiết (30-Pin DevKit)</h2>
+      <div class="board-stage">
+        <div class="pin-col">
+          <div class="pin-row left-col"><span class="pin-num">3V3</span><span class="pin-desc"><span class="tag t-pwr3">3.3V OUT</span> MPU6050, PCF8574, PIR (nếu 3.3V)</span></div>
+          <div class="pin-row left-col"><span class="pin-num">EN</span><span class="pin-desc"><span class="tag t-free">Reset</span> Để trống</span></div>
+          <div class="pin-row left-col"><span class="pin-num">VP / 36</span><span class="pin-desc"><span class="tag t-pwr3">VBAT ADC1</span> Cầu chia áp đo % Pin Robot</span></div>
+          <div class="pin-row left-col"><span class="pin-num">VN / 39</span><span class="pin-desc"><span class="tag t-uss">PIR SAU</span> Cảm biến chuyển động góc khuất</span></div>
+          <div class="pin-row left-col"><span class="pin-num">GPIO 34</span><span class="pin-desc"><span class="tag t-uss">USS2 ECHO</span> Siêu âm Trước-Phải (qua chia áp 3.3V)</span></div>
+          <div class="pin-row left-col"><span class="pin-num">GPIO 35</span><span class="pin-desc"><span class="tag t-uss">USS1 ECHO</span> Siêu âm Trước-Trái (qua chia áp 3.3V)</span></div>
+          <div class="pin-row left-col"><span class="pin-num">GPIO 32</span><span class="pin-desc"><span class="tag t-uss">USS1 TRIG</span> Siêu âm Trước-Trái TRIG</span></div>
+          <div class="pin-row left-col"><span class="pin-num">GPIO 33</span><span class="pin-desc"><span class="tag t-uss">USS2 TRIG</span> Siêu âm Trước-Phải TRIG</span></div>
+          <div class="pin-row left-col"><span class="pin-num">GPIO 25</span><span class="pin-desc"><span class="tag t-i2c">I2C0 SDA</span> LU9685 + PCF8574 (0x20)</span></div>
+          <div class="pin-row left-col"><span class="pin-num">GPIO 26</span><span class="pin-desc"><span class="tag t-i2c">I2C0 SCL</span> LU9685 + PCF8574 (0x20)</span></div>
+          <div class="pin-row left-col"><span class="pin-num">GPIO 27</span><span class="pin-desc"><span class="tag t-uart">UART1 RX</span> ← ESP32-CAM chân <code>IO14 (TX1)</code></span></div>
+          <div class="pin-row left-col"><span class="pin-num">GPIO 14</span><span class="pin-desc"><span class="tag t-uart">UART1 TX</span> → ESP32-CAM chân <code>IO13 (RX1)</code></span></div>
+          <div class="pin-row left-col"><span class="pin-num">GPIO 12</span><span class="pin-desc"><span class="tag t-warn">TRỐNG</span> Strapping MTDI (không nối tải kéo HIGH)</span></div>
+          <div class="pin-row left-col"><span class="pin-num">GND</span><span class="pin-desc"><span class="tag t-gnd">GND</span> Nối Star Ground toàn robot</span></div>
+          <div class="pin-row left-col"><span class="pin-num">GPIO 13</span><span class="pin-desc"><span class="tag t-uart">DFP RX</span> ← DFPlayer Mini chân <code>TX</code></span></div>
+          <div class="pin-row left-col"><span class="pin-num">VIN / 5V</span><span class="pin-desc"><span class="tag t-pwr5">5V IN</span> Buck Logic 5V (riêng khỏi Buck Servo)</span></div>
+        </div>
+
+        <div class="pcb-chip">
+          <div style="font-size: 0.72rem; color: var(--muted);">ANTENNA PCB</div>
+          <div class="pcb-shield">ESP-WROOM-32<br/><span style="font-size:0.65rem;">ROBOT #1</span></div>
+          <div style="text-align: center;">
+            <div style="font-size: 0.78rem; font-weight: 700; color: var(--accent);">NOVA SM3 BRAIN</div>
+            <div style="font-size: 0.7rem; color: var(--muted);">Motion · Safety · GPS · DFPlayer</div>
+          </div>
+          <div style="width:56px;height:22px;background:#94a3b8;border-radius:4px;color:#0f172a;font-size:0.68rem;font-weight:800;display:flex;align-items:center;justify-content:center;">USB</div>
+        </div>
+
+        <div class="pin-col">
+          <div class="pin-row"><span class="pin-num">GND</span><span class="pin-desc"><span class="tag t-gnd">GND</span> Nối Star Ground toàn robot</span></div>
+          <div class="pin-row"><span class="pin-num">GPIO 23</span><span class="pin-desc"><span class="tag t-audio">MIC SD</span> INMP441 chân <code>SD</code> (I2S0)</span></div>
+          <div class="pin-row"><span class="pin-num">GPIO 22</span><span class="pin-desc"><span class="tag t-i2c">IMU SCL</span> MPU6050 (Wire1)</span></div>
+          <div class="pin-row"><span class="pin-num">TX0 / 1</span><span class="pin-desc"><span class="tag t-free">USB Debug</span> Serial Monitor 115200</span></div>
+          <div class="pin-row"><span class="pin-num">RX0 / 3</span><span class="pin-desc"><span class="tag t-free">USB Debug</span> Serial Monitor 115200</span></div>
+          <div class="pin-row"><span class="pin-num">GPIO 21</span><span class="pin-desc"><span class="tag t-i2c">IMU SDA</span> MPU6050 (Wire1)</span></div>
+          <div class="pin-row"><span class="pin-num">GPIO 19</span><span class="pin-desc"><span class="tag t-audio">MIC WS</span> INMP441 chân <code>WS</code> (LRCLK)</span></div>
+          <div class="pin-row"><span class="pin-num">GPIO 18</span><span class="pin-desc"><span class="tag t-audio">MIC SCK</span> INMP441 chân <code>SCK</code> (BCLK)</span></div>
+          <div class="pin-row"><span class="pin-num">GPIO 5</span><span class="pin-desc"><span class="tag t-uss">USS3 ECHO</span> Siêu âm mở rộng ECHO (chia áp)</span></div>
+          <div class="pin-row"><span class="pin-num">GPIO 17</span><span class="pin-desc"><span class="tag t-uart">UART2 TX</span> → GPS NEO-6M chân <code>RX</code></span></div>
+          <div class="pin-row"><span class="pin-num">GPIO 16</span><span class="pin-desc"><span class="tag t-uart">UART2 RX</span> ← GPS NEO-6M chân <code>TX</code></span></div>
+          <div class="pin-row"><span class="pin-num">GPIO 4</span><span class="pin-desc"><span class="tag t-uss">USS3 TRIG</span> Siêu âm mở rộng TRIG</span></div>
+          <div class="pin-row"><span class="pin-num">GPIO 2</span><span class="pin-desc"><span class="tag t-free">LED/INT</span> Dự phòng hoặc PCF8574 INT</span></div>
+          <div class="pin-row"><span class="pin-num">GPIO 15</span><span class="pin-desc"><span class="tag t-uart">DFP TX</span> → <code>[1kΩ]</code> → DFPlayer chân <code>RX</code></span></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <h2>Module Mở Rộng Chống Rơi PCF8574 (Địa chỉ I2C <code>0x20</code>)</h2>
+        <table>
+          <thead><tr><th>Chân PCF8574</th><th>Nối Tới</th><th>Chức Năng</th></tr></thead>
+          <tbody>
+            <tr><td><code>VCC / GND</code></td><td><code>3V3 / GND</code> ESP32 #1</td><td>Cấp nguồn 3.3V cùng mức logic ESP32</td></tr>
+            <tr><td><code>SDA / SCL</code></td><td><code>GPIO 25 / 26</code></td><td>Chung bus I2C0 với LU9685</td></tr>
+            <tr><td><code>P0</code></td><td>IR Chống rơi Chân Trái <code>OUT</code></td><td>Mất mặt sàn &rarr; Khóa chân ngay</td></tr>
+            <tr><td><code>P1</code></td><td>IR Chống rơi Chân Phải <code>OUT</code></td><td>Mất mặt sàn &rarr; Khóa chân ngay</td></tr>
+            <tr><td><code>P2</code></td><td>Cảm biến Chữ U <code>OUT</code></td><td>Phát hiện mép bàn / bậc thềm / hố sâu</td></tr>
+            <tr><td><code>P3</code></td><td>DFPlayer Mini <code>BUSY</code></td><td>LOW khi đang phát âm thanh (tránh đè câu)</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="card">
+        <h2>12 Kênh Servo Trên LU9685-20CU (<code>RobotConfig.h</code>)</h2>
+        <div class="servo-grid">
+          <div class="leg-box">
+            <h4>FL (Trái Trước) &amp; FR (Phải Trước)</h4>
+            <table>
+              <tr><td><code>CH 0/1/2</code></td><td>FL: Vai / Đùi / Gối</td></tr>
+              <tr><td><code>CH 3/4/5</code></td><td>FR: Vai / Đùi / Gối</td></tr>
+            </table>
+          </div>
+          <div class="leg-box">
+            <h4>RL (Trái Sau) &amp; RR (Phải Sau)</h4>
+            <table>
+              <tr><td><code>CH 6/7/8</code></td><td>RL: Vai / Đùi / Gối</td></tr>
+              <tr><td><code>CH 9/10/11</code></td><td>RR: Vai / Đùi / Gối</td></tr>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 3: ESP32-CAM -->
+  <section id="cam-esp" class="tab-content">
+    <div class="card">
+      <h2>ESP32-CAM (OV3660) — Khớp Đúng Bo Thực Tế Ảnh 1</h2>
+      <div class="board-stage">
+        <div class="pin-col">
+          <div class="pin-row left-col"><span class="pin-num">5V</span><span class="pin-desc"><span class="tag t-pwr5">5V IN</span> Buck Logic 5V (&ge; 2A) + tụ 1000µF sát chân</span></div>
+          <div class="pin-row left-col"><span class="pin-num">GND</span><span class="pin-desc"><span class="tag t-gnd">GND</span> Nối GND chung robot</span></div>
+          <div class="pin-row left-col"><span class="pin-num">IO12</span><span class="pin-desc"><span class="tag t-warn">CẤM NỐI</span> MTDI strapping (kéo HIGH = không boot)</span></div>
+          <div class="pin-row left-col"><span class="pin-num">IO13</span><span class="pin-desc"><span class="tag t-uart">UART1 RX</span> ← ESP32 #1 <code>GPIO 14 (TX1)</code></span></div>
+          <div class="pin-row left-col"><span class="pin-num">IO15</span><span class="pin-desc"><span class="tag t-free">Để trống</span> Tránh đụng thẻ SD</span></div>
+          <div class="pin-row left-col"><span class="pin-num">IO14</span><span class="pin-desc"><span class="tag t-uart">UART1 TX</span> → ESP32 #1 <code>GPIO 27 (RX1)</code></span></div>
+          <div class="pin-row left-col"><span class="pin-num">IO2</span><span class="pin-desc"><span class="tag t-free">Để trống</span> Phải LOW/hở khi nạp</span></div>
+          <div class="pin-row left-col"><span class="pin-num">IO4</span><span class="pin-desc"><span class="tag t-vision">Flash LED</span> Đèn rọi onboard (bật khi thiếu sáng)</span></div>
+        </div>
+
+        <div class="pcb-chip" style="min-height: 360px;">
+          <div style="width:92px;height:18px;background:#334155;border-radius:3px;font-size:0.65rem;display:flex;align-items:center;justify-content:center;color:#cbd5e1;">MicroSD (Để trống)</div>
+          <div class="cam-lens"></div>
+          <div style="background:#d97706;color:#fff;font-size:0.7rem;font-weight:800;padding:2px 10px;border-radius:4px;">OV3660</div>
+          <div style="display:flex;align-items:center;justify-content:space-between;width:100%;padding:0 8px;">
+            <span style="font-size:0.72rem;color:var(--muted);">AI-Thinker</span>
+            <span style="width:18px;height:18px;background:#facc15;border-radius:3px;border:2px solid #fff;"></span>
+          </div>
+          <div style="font-weight:800;letter-spacing:0.08em;color:#e2e8f0;font-size:0.9rem;">ESP32-CAM</div>
+        </div>
+
+        <div class="pin-col">
+          <div class="pin-row"><span class="pin-num">3V3</span><span class="pin-desc"><span class="tag t-free">3.3V OUT</span> Không cấp nguồn ngược vào đây</span></div>
+          <div class="pin-row"><span class="pin-num">IO16</span><span class="pin-desc"><span class="tag t-warn">CẤM DÙNG</span> Chung PSRAM CS của OV3660</span></div>
+          <div class="pin-row"><span class="pin-num">IO0</span><span class="pin-desc"><span class="tag t-uart">BOOT</span> Nối GND <strong>chỉ khi nạp code</strong>, chạy thật ĐỂ HỞ</span></div>
+          <div class="pin-row"><span class="pin-num">GND</span><span class="pin-desc"><span class="tag t-gnd">GND</span> GND mạch nạp / GND chung</span></div>
+          <div class="pin-row"><span class="pin-num">VCC</span><span class="pin-desc"><span class="tag t-free">P_OUT</span> Không nối tải nặng</span></div>
+          <div class="pin-row"><span class="pin-num">U0R</span><span class="pin-desc"><span class="tag t-free">GPIO3 RX0</span> Cổng nạp USB-TTL / Debug</span></div>
+          <div class="pin-row"><span class="pin-num">U0T</span><span class="pin-desc"><span class="tag t-free">GPIO1 TX0</span> Cổng nạp USB-TTL / Debug</span></div>
+          <div class="pin-row"><span class="pin-num">GND/R</span><span class="pin-desc"><span class="tag t-gnd">GND</span> Nối GND chung</span></div>
+        </div>
+      </div>
+
+      <div class="alert alert-info">
+        <strong>Firmware đã gen sẵn trong workspace:</strong>
+        Code đầy đủ cho bo này nằm ở <code>esp32_cam_vision/src/main.cpp</code> (đã biên dịch thành công bằng <code>pio run</code>) và kết nối với <code>vision_server/vision_server.py</code> (port 8000).
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 4: SMART HANDLE & MIC -->
+  <section id="handle-esp" class="tab-content">
+    <div class="card">
+      <h2>ESP32 #2 (Tay Cầm Thông Minh) — Công Thái Học 3 Nhóm Điều Khiển &amp; Mic INMP441</h2>
+
+      <div class="handle-ergo">
+        <div class="ergo-card" style="border-color: var(--danger);">
+          <h3 style="margin-top:0; color:#fda4af;">Nhóm 1: Ngón Tay Trỏ (Mặt Trước)</h3>
+          <p style="font-size:0.88rem;"><strong>Trigger SOS Đỏ Lớn (<code>GPIO 33</code>):</strong></p>
+          <p style="font-size:0.84rem; color:#cbd5e1; margin-top:4px;">Bóp giữ &ge; 3 giây &rarr; 2 Buzzer tay cầm hú vang tại chỗ + gửi ESP-NOW dừng Robot + App đẩy cảnh báo kèm GPS về điện thoại người thân.</p>
+        </div>
+
+        <div class="ergo-card" style="border-color: var(--handle);">
+          <h3 style="margin-top:0; color:#fed7aa;">Nhóm 2: Ngón Cái Trái (Joystick)</h3>
+          <p style="font-size:0.88rem;"><strong>Thumbstick Analog (<code>VRX=34, VRY=35, SW=32</code>):</strong></p>
+          <p style="font-size:0.84rem; color:#cbd5e1; margin-top:4px;">Gạt tới/lui chỉnh tốc độ robot vừa bước chân; gạt trái/phải điều hướng; ấn thẳng trục <code>SW</code> xuống để xác nhận lệnh.</p>
+        </div>
+
+        <div class="ergo-card" style="border-color: var(--accent);">
+          <h3 style="margin-top:0; color:var(--accent);">Nhóm 3: Cụm 4 Nút Kim Cương</h3>
+          <div class="diamond-pad">
+            <div></div>
+            <div class="d-btn" style="background:#2563eb;">A · 13<span style="font-size:0.65rem;font-weight:500;">Hỏi AI</span></div>
+            <div></div>
+            <div class="d-btn" style="background:#ca8a04;">D · 17<span style="font-size:0.65rem;font-weight:500;">Pin/Sóng</span></div>
+            <div style="text-align:center;font-size:0.7rem;color:var(--muted);">KIM<br/>CƯƠNG</div>
+            <div class="d-btn" style="background:#dc2626;">B · 14<span style="font-size:0.65rem;font-weight:500;">Chế độ</span></div>
+            <div></div>
+            <div class="d-btn" style="background:#16a34a;">C · 16<span style="font-size:0.65rem;font-weight:500;">OCR/Tiền</span></div>
+            <div></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="board-stage">
+        <div class="pin-col">
+          <div class="pin-row left-col"><span class="pin-num">3V3</span><span class="pin-desc"><span class="tag t-pwr3">3.3V OUT</span> Mic INMP441 <code>VDD</code> &amp; Joystick <code>VCC</code></span></div>
+          <div class="pin-row left-col"><span class="pin-num">EN</span><span class="pin-desc"><span class="tag t-free">Reset</span> Để trống</span></div>
+          <div class="pin-row left-col"><span class="pin-num">VP / 36</span><span class="pin-desc"><span class="tag t-pwr3">VBAT ADC1</span> Cầu chia áp đo % Pin Tay cầm</span></div>
+          <div class="pin-row left-col"><span class="pin-num">VN / 39</span><span class="pin-desc"><span class="tag t-free">Trống</span> Dự phòng (cần pull-up ngoài nếu dùng)</span></div>
+          <div class="pin-row left-col"><span class="pin-num">GPIO 34</span><span class="pin-desc"><span class="tag t-handle">JOY VRX</span> Joystick Trái/Phải (ADC1)</span></div>
+          <div class="pin-row left-col"><span class="pin-num">GPIO 35</span><span class="pin-desc"><span class="tag t-handle">JOY VRY</span> Joystick Tới/Lùi tốc độ (ADC1)</span></div>
+          <div class="pin-row left-col"><span class="pin-num">GPIO 32</span><span class="pin-desc"><span class="tag t-handle">JOY SW</span> Nút nhấn trục Joystick (nối GND)</span></div>
+          <div class="pin-row left-col"><span class="pin-num">GPIO 33</span><span class="pin-desc"><span class="tag t-warn">NÚT SOS</span> Trigger Đỏ mặt trước (giữ 3s, nối GND)</span></div>
+          <div class="pin-row left-col"><span class="pin-num">GPIO 25</span><span class="pin-desc"><span class="tag t-audio">AMP LRC</span> MAX98357A chân <code>LRC</code> (I2S1)</span></div>
+          <div class="pin-row left-col"><span class="pin-num">GPIO 26</span><span class="pin-desc"><span class="tag t-audio">AMP BCLK</span> MAX98357A chân <code>BCLK</code> (I2S1)</span></div>
+          <div class="pin-row left-col"><span class="pin-num">GPIO 27</span><span class="pin-desc"><span class="tag t-audio">AMP DIN</span> MAX98357A chân <code>DIN</code> (I2S1)</span></div>
+          <div class="pin-row left-col"><span class="pin-num">GPIO 14</span><span class="pin-desc"><span class="tag t-handle">NÚT B</span> Nút Đỏ - Phải: Đổi Mode (Auto/PIR)</span></div>
+          <div class="pin-row left-col"><span class="pin-num">GPIO 12</span><span class="pin-desc"><span class="tag t-warn">TRỐNG</span> Strapping MTDI (không dùng)</span></div>
+          <div class="pin-row left-col"><span class="pin-num">GND</span><span class="pin-desc"><span class="tag t-gnd">GND</span> Nối chung toàn bộ tay cầm</span></div>
+          <div class="pin-row left-col"><span class="pin-num">GPIO 13</span><span class="pin-desc"><span class="tag t-handle">NÚT A</span> Nút Xanh dương - Lên: Ấn giữ hỏi AI</span></div>
+          <div class="pin-row left-col"><span class="pin-num">VIN / 5V</span><span class="pin-desc"><span class="tag t-pwr5">5V IN</span> Từ mạch sạc/Boost 5V Tay cầm</span></div>
+        </div>
+
+        <div class="pcb-chip">
+          <div style="font-size: 0.72rem; color: var(--muted);">ANTENNA PCB</div>
+          <div class="pcb-shield">ESP-WROOM-32<br/><span style="font-size:0.65rem;">HANDLE #2</span></div>
+          <div style="text-align: center;">
+            <div style="font-size: 0.78rem; font-weight: 700; color: var(--handle);">SMART HANDLE</div>
+            <div style="font-size: 0.7rem; color: var(--muted);">SOS · Joy · 4Btn · Mic · Amp</div>
+          </div>
+          <div style="width:56px;height:22px;background:#94a3b8;border-radius:4px;color:#0f172a;font-size:0.68rem;font-weight:800;display:flex;align-items:center;justify-content:center;">USB</div>
+        </div>
+
+        <div class="pin-col">
+          <div class="pin-row"><span class="pin-num">GND</span><span class="pin-desc"><span class="tag t-gnd">GND</span> Nối chung toàn bộ tay cầm</span></div>
+          <div class="pin-row"><span class="pin-num">GPIO 23</span><span class="pin-desc"><span class="tag t-audio">MIC SD</span> INMP441 chân <code>SD</code> (I2S0 In)</span></div>
+          <div class="pin-row"><span class="pin-num">GPIO 22</span><span class="pin-desc"><span class="tag t-i2c">LCD SCL</span> Màn hình LCD 1602 I2C</span></div>
+          <div class="pin-row"><span class="pin-num">TX0 / 1</span><span class="pin-desc"><span class="tag t-free">USB Debug</span> Nạp code &amp; Serial Monitor</span></div>
+          <div class="pin-row"><span class="pin-num">RX0 / 3</span><span class="pin-desc"><span class="tag t-free">USB Debug</span> Nạp code &amp; Serial Monitor</span></div>
+          <div class="pin-row"><span class="pin-num">GPIO 21</span><span class="pin-desc"><span class="tag t-i2c">LCD SDA</span> Màn hình LCD 1602 I2C</span></div>
+          <div class="pin-row"><span class="pin-num">GPIO 19</span><span class="pin-desc"><span class="tag t-audio">MIC WS</span> INMP441 chân <code>WS</code> (LRCLK)</span></div>
+          <div class="pin-row"><span class="pin-num">GPIO 18</span><span class="pin-desc"><span class="tag t-audio">MIC SCK</span> INMP441 chân <code>SCK</code> (BCLK)</span></div>
+          <div class="pin-row"><span class="pin-num">GPIO 5</span><span class="pin-desc"><span class="tag t-handle">RUNG PHẢI</span> Relay/MOSFET mô-tơ rung Phải</span></div>
+          <div class="pin-row"><span class="pin-num">GPIO 17</span><span class="pin-desc"><span class="tag t-handle">NÚT D</span> Nút Vàng - Trái: Đọc % Pin &amp; Sóng</span></div>
+          <div class="pin-row"><span class="pin-num">GPIO 16</span><span class="pin-desc"><span class="tag t-handle">NÚT C</span> Nút Xanh lá - Xuống: Quét OCR/Tiền</span></div>
+          <div class="pin-row"><span class="pin-num">GPIO 4</span><span class="pin-desc"><span class="tag t-handle">RUNG TRÁI</span> Relay/MOSFET mô-tơ rung Trái</span></div>
+          <div class="pin-row"><span class="pin-num">GPIO 2</span><span class="pin-desc"><span class="tag t-handle">BUZZER R</span> Active Buzzer Phải (qua transistor)</span></div>
+          <div class="pin-row"><span class="pin-num">GPIO 15</span><span class="pin-desc"><span class="tag t-handle">BUZZER L</span> Active Buzzer Trái (qua transistor)</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Sơ Đồ Chân Module Mic INMP441 (Khớp Bo Tròn Ảnh 2)</h2>
+      <div class="alert alert-danger">
+        <strong>Cảnh báo nguồn 3.3V:</strong> INMP441 chỉ chạy <strong>1.8V–3.3V</strong>. Tuyệt đối nối <code>VDD</code> vào <code>3V3</code> của ESP32 #2 (cấm nối 5V). Chân <code>L/R</code> bắt buộc nối <code>GND</code> (chọn kênh Left), không bỏ trống!
+      </div>
+      <div class="board-stage">
+        <div class="pin-col">
+          <div class="pin-row left-col"><span class="pin-num">L/R</span><span class="pin-desc"><span class="tag t-gnd">GND</span> Nối GND chọn kênh Left</span></div>
+          <div class="pin-row left-col"><span class="pin-num">WS</span><span class="pin-desc"><span class="tag t-audio">GPIO 19</span> ESP32 #2 (Tay cầm) <code>GPIO 19</code></span></div>
+          <div class="pin-row left-col"><span class="pin-num">SCK</span><span class="pin-desc"><span class="tag t-audio">GPIO 18</span> ESP32 #2 (Tay cầm) <code>GPIO 18</code></span></div>
+        </div>
+        <div class="mic-pcb">
+          <div style="font-size:0.72rem;font-weight:700;color:#fde047;">L/R · WS · SCK</div>
+          <div class="mic-hole"></div>
+          <div style="font-size:0.85rem;font-weight:800;color:#bbf7d0;">INMP441</div>
+          <div style="font-size:0.72rem;font-weight:700;color:#fde047;">GND · VDD · SD</div>
+        </div>
+        <div class="pin-col">
+          <div class="pin-row"><span class="pin-num">GND</span><span class="pin-desc"><span class="tag t-gnd">GND</span> Nối GND chung tay cầm</span></div>
+          <div class="pin-row"><span class="pin-num">VDD</span><span class="pin-desc"><span class="tag t-pwr3">3V3</span> Nối 3V3 ESP32 #2 (Cấm 5V!)</span></div>
+          <div class="pin-row"><span class="pin-num">SD</span><span class="pin-desc"><span class="tag t-audio">GPIO 23</span> ESP32 #2 (Tay cầm) <code>GPIO 23</code></span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 5: POWER & PROTECTION -->
+  <section id="power-prot" class="tab-content">
+    <div class="grid-2">
+      <div class="card">
+        <h2>Kiến Trúc Nguồn (Robot Chó + Tay Cầm)</h2>
+        <h3>1. Nguồn Trên Robot Chó</h3>
+        <table>
+          <thead><tr><th>Nhánh</th><th>Thông Số</th><th>Cấp Cho</th></tr></thead>
+          <tbody>
+            <tr><td><strong>Pin Chính</strong></td><td>Li-Po 2S (7.4–8.4V) hoặc 3S (11.1–12.6V) + Cầu chì 15A</td><td>Cấp vào 2 mạch Buck riêng</td></tr>
+            <tr><td><strong>Buck Servo</strong></td><td>Buck/UBEC <strong>5V–6V (8A–10A)</strong></td><td>Cổng nguồn Servo trên <strong>LU9685</strong> (12 servo)</td></tr>
+            <tr><td><strong>Buck Logic</strong></td><td>Buck <strong>5V (3A)</strong> + tụ <code>1000µF</code> + <code>100nF</code></td><td><code>VIN</code> ESP32 #1, <code>5V</code> ESP32-CAM, 4× HC-SR04, DFPlayer</td></tr>
+            <tr><td><strong>Nhánh 3.3V</strong></td><td>Chân <code>3V3</code> ESP32 #1 (hoặc LDO 3.3V riêng)</td><td>MPU6050, PCF8574, PIR, 2× IR, Chữ U, GPS</td></tr>
+          </tbody>
+        </table>
+
+        <h3>2. Nguồn Trên Tay Cầm Thông Minh</h3>
+        <table>
+          <thead><tr><th>Nhánh</th><th>Thông Số</th><th>Cấp Cho</th></tr></thead>
+          <tbody>
+            <tr><td><strong>Pin Tay Cầm</strong></td><td>Pin Li-Ion 18650 (1S 3.7–4.2V + mạch sạc/Boost 5V 2A, hoặc 2S + Buck 5V)</td><td><code>VIN</code> ESP32 #2, MAX98357A, LCD 1602, 2× Mô-tơ rung, 2× Buzzer</td></tr>
+            <tr><td><strong>Nhánh 3.3V</strong></td><td>Chân <code>3V3</code> ESP32 #2</td><td><code>VDD</code> Mic INMP441, <code>VCC</code> Joystick</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="card">
+        <h2>3 Mạch Chia Áp &amp; Bảo Vệ Bắt Buộc</h2>
+
+        <div class="alert alert-warn">
+          <strong>1) Cầu chia áp 5V → 3.3V cho ECHO của 4× HC-SR04 (trên Robot):</strong>
+          <code>HC-SR04 ECHO</code> ──[ <strong>1kΩ</strong> ]──┬──▶ <code>ESP32 GPIO (35, 34, 4, 5)</code><br/>
+          &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;└──[ <strong>2kΩ (hoặc 2.2kΩ)</strong> ]──▶ <code>GND</code>
+        </div>
+
+        <div class="alert alert-info">
+          <strong>2) Cầu chia áp đo % Pin (<code>GPIO 36 VP</code> trên cả Robot &amp; Tay cầm):</strong>
+          • <strong>Pin 2S/3S (max 12.6V) trên Robot:</strong> <code>VBAT+</code> ──[ <strong>100kΩ</strong> ]──┬──▶ <code>GPIO 36</code> ──[ <strong>33kΩ</strong> ]──▶ <code>GND</code> (Max 3.12V)<br/>
+          • <strong>Pin 1S (max 4.2V) trên Tay cầm:</strong> <code>VBAT+</code> ──[ <strong>100kΩ</strong> ]──┬──▶ <code>GPIO 36</code> ──[ <strong>100kΩ</strong> ]──▶ <code>GND</code> (Max 2.10V)<br/>
+          <small style="color:var(--muted);">Gắn thêm tụ <code>100nF</code> từ GPIO 36 xuống GND để lọc nhiễu ADC.</small>
+        </div>
+
+        <div class="alert alert-danger">
+          <strong>3) Bảo vệ Relay/Mô-tơ rung &amp; DFPlayer:</strong>
+          • Mô-tơ rung dẹt (tải cảm) phải gắn <strong>diode 1N4007 mắc ngược</strong> song song 2 cực mô-tơ (vạch trắng về phía dương) để tránh xung ngược làm reset ESP32 #2.<br/>
+          • DFPlayer Mini: mắc nối tiếp điện trở <strong>1kΩ</strong> trên dây <code>GPIO 23 → DFPlayer RX</code> để triệt tiếng ù rè và chênh mức áp 3.3V/5V.
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 6: CHECKLIST -->
+  <section id="checklist" class="tab-content">
+    <div class="card">
+      <h2>Checklist Kiểm Tra Trước Khi Cấp Điện (Tự Lưu Trên Trình Duyệt)</h2>
+      <ul class="checklist" id="fullChecklist">
+        <li><input type="checkbox" id="f1"/><label for="f1"><strong>Đo thông mạch nguồn:</strong> Chắc chắn <code>5V–GND</code> và <code>3V3–GND</code> trên cả Robot và Tay cầm không bị chập trước khi gắn pin.</label></li>
+        <li><input type="checkbox" id="f2"/><label for="f2"><strong>Kiểm tra Mic INMP441 (Tay cầm):</strong> <code>VDD</code> nối đúng <code>3V3</code> (CẤM 5V), <code>L/R</code> nối <code>GND</code>, dây <code>SCK=18, WS=19, SD=23</code>.</label></li>
+        <li><input type="checkbox" id="f3"/><label for="f3"><strong>Kiểm tra Joystick (Tay cầm):</strong> Cấp nguồn <code>3V3</code> cho module Joystick; <code>VRX→34</code>, <code>VRY→35</code>, <code>SW→32</code>.</label></li>
+        <li><input type="checkbox" id="f4"/><label for="f4"><strong>Kiểm tra Trigger SOS &amp; 4 Nút Kim cương:</strong> SOS vào <code>GPIO 33</code>; A/B/C/D vào <code>13/14/16/17</code> nối về GND.</label></li>
+        <li><input type="checkbox" id="f5"/><label for="f5"><strong>Kiểm tra ESP32-CAM (OV3660):</strong> Không nối dây vào <code>IO16</code> và <code>IO12</code>; rút jumper <code>IO0-GND</code> trước khi chạy bình thường; <code>IO14→27</code>, <code>IO13←14</code>.</label></li>
+        <li><input type="checkbox" id="f6"/><label for="f6"><strong>Kiểm tra 4× HC-SR04 (Robot):</strong> Đủ 4 cầu chia áp <code>1kΩ / 2kΩ</code> cho 4 chân ECHO vào <code>35, 34, 4, 5</code>.</label></li>
+        <li><input type="checkbox" id="f7"/><label for="f7"><strong>Kiểm tra PCF8574 + Chống rơi:</strong> PCF8574 (<code>0x20</code>) dùng nguồn 3.3V, <code>P0/P1/P2</code> nối 2 IR chân + cảm biến chữ U.</label></li>
+        <li><input type="checkbox" id="f8"/><label for="f8"><strong>Kiểm tra cầu chia áp Pin &amp; DFPlayer:</strong> <code>GPIO 36</code> cả 2 bo đúng ngưỡng &lt;3.3V; chân RX DFPlayer đã có trở <code>1kΩ</code>.</label></li>
+        <li><input type="checkbox" id="f9"/><label for="f9"><strong>Test nguội trước khi lắp tay đòn servo:</strong> Chạy Serial <code>scan</code> thấy LU9685 + PCF8574 (`0x20`) + MPU6050 (`0x68`), sau đó test <code>home</code> và <code>stand</code>.</label></li>
+      </ul>
+      <div style="margin-top: 14px; display: flex; gap: 10px;">
+        <button class="btn-sm" onclick="resetChecklist()">Làm mới Checklist</button>
+        <button class="btn-sm" onclick="window.print()">In / Xuất PDF Toàn Bộ Sơ Đồ</button>
+      </div>
+    </div>
+  </section>
+</div>
+
+<script>
+  function openTab(tabId, btn) {
+    document.querySelectorAll('.tab-content').forEach(el => el.classList.remove('active'));
+    document.querySelectorAll('.tab-btn').forEach(el => el.classList.remove('active'));
+    document.getElementById(tabId).classList.add('active');
+    btn.classList.add('active');
+  }
+
+  function filterTable(tableId, query) {
+    const q = query.trim().toLowerCase();
+    document.querySelectorAll(`#${tableId} tbody tr`).forEach(row => {
+      row.style.display = row.innerText.toLowerCase().includes(q) ? '' : 'none';
+    });
+  }
+
+  const STORAGE_KEY = 'robot_dog_full_wiring_v2';
+  function loadChecklist() {
+    let saved = {};
+    try { saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}'); } catch (e) {}
+    document.querySelectorAll('#fullChecklist input[type="checkbox"]').forEach(cb => {
+      cb.checked = !!saved[cb.id];
+      cb.closest('li').classList.toggle('checked', cb.checked);
+      cb.addEventListener('change', () => {
+        cb.closest('li').classList.toggle('checked', cb.checked);
+        saved[cb.id] = cb.checked;
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(saved));
+      });
+    });
+  }
+  function resetChecklist() {
+    localStorage.removeItem(STORAGE_KEY);
+    document.querySelectorAll('#fullChecklist input[type="checkbox"]').forEach(cb => {
+      cb.checked = false;
+      cb.closest('li').classList.remove('checked');
+    });
+  }
+  loadChecklist();
+</script>
+</body>
+</html>

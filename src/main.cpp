@@ -1,0 +1,701 @@
+#include <Arduino.h>
+#include <Wire.h>
+#include "soc/rtc_cntl_reg.h"
+#include "soc/soc.h"
+#include "AutoAvoid.h"
+#include "DualUltrasonic.h"
+#include "EspNowLink.h"
+#include "EspNowProtocol.h"
+#include "GpsModule.h"
+#include "LU9685Driver.h"
+#include "MPU6050IMU.h"
+#include "MicModule.h"
+#include "Quadruped.h"
+#include "RobotConfig.h"
+#include "SafetySystem.h"
+#include "VisionBridge.h"
+#include "WebController.h"
+
+LU9685Driver lu9685(Wire);
+MPU6050IMU imu;
+DualUltrasonic uss;
+Quadruped dog(lu9685);
+AutoAvoid autoAvoid(dog, uss, imu);
+WebController web(dog, lu9685, imu, uss, autoAvoid);
+
+GpsModule gps;
+MicModule mic;
+VisionBridge vision;
+SafetySystem safety;
+EspNowLink espNow;
+RobotTelemetry telemetry;
+
+static String serialLine;
+static uint32_t g_txSeq = 0;
+static uint8_t g_opMode = OP_GUIDE_AUTO;
+static bool g_joystickDriving = false;
+static uint32_t g_lastTelemMs = 0;
+
+static int parseLegName(const String &name) {
+  String s = name;
+  s.toLowerCase();
+  if (s == "fl" || s == "0") return LEG_FL;
+  if (s == "fr" || s == "1") return LEG_FR;
+  if (s == "rl" || s == "2") return LEG_RL;
+  if (s == "rr" || s == "3") return LEG_RR;
+  return -1;
+}
+
+static void printHelp() {
+  Serial.println(F("\n=== ROBOT DOG ESP32 + LU9685 COMMANDS ==="));
+  Serial.println(F("  home                 : Dua 12 servo ve goc giua 90 + trim"));
+  Serial.println(F("  stand                : Tu the dung"));
+  Serial.println(F("  sit                  : Tu the ngoi"));
+  Serial.println(F("  lie                  : Tu the nam"));
+  Serial.println(F("  wave                 : Dua chan trai truoc ra truoc (tu the wave)"));
+  Serial.println(F("  walk | back          : Di toi / Di lui (trot gait)"));
+  Serial.println(F("  crawl                : Di cham 3 chan bam san (crawl gait)"));
+  Serial.println(F("  left | right         : Re trai / Re phai (xoay cung tron)"));
+  Serial.println(F("  sleft | sright       : Di ngang trai / phai (strafe)"));
+  Serial.println(F("  stop                 : Dung lai va dung yen"));
+  Serial.println(F("  off                  : Ngat PWM tat ca 12 servo"));
+  Serial.println(F("  s <ch> <deg>         : Dieu khien truc tiep 1 servo (0..11, 0..180)"));
+  Serial.println(F("  leg <fl|fr|rl|rr> <vai> <ngang> <goi> : Goc logic cua 1 chan"));
+  Serial.println(F("  ik  <fl|fr|rl|rr> <x> <y> <z>         : Toa do ban chan (mm)"));
+  Serial.println(F("  trim <ch> <offset>   : Chinh bu goc (-45..45)"));
+  Serial.println(F("  standcal <ch> <deg>  : Dat goc ban dau dung 4 chan (0..180)"));
+  Serial.println(F("  capture              : Lay cac goc hien tai lam goc ban dau"));
+  Serial.println(F("  capsit|caplie|capwave: Luu goc hien tai lam tu the ngoi/nam/wave"));
+  Serial.println(F("  dir  <ch> <1|-1>     : Dao chieu servo"));
+  Serial.println(F("  link <L1> <L2>       : Chieu dai 2 doan chan (mm)"));
+  Serial.println(F("  gait <h> <stride> <lift> <ms> : Chinh dang di"));
+  Serial.println(F("  steer <-40..40>      : Bu lech thang (<0 keo trai, >0 keo phai)"));
+  Serial.println(F("  save | resetcal      : Luu / Xoa hieu chuan vao Flash"));
+  Serial.println(F("  scan                 : Quet bus I2C"));
+  Serial.println(F("  imu | imucal         : Xem goc MPU6050 / Hieu chuan 0 do"));
+  Serial.println(F("  balance <on|off>     : Bat / Tat tu can bang theo MPU6050"));
+  Serial.println(F("  uss                  : Xem khoang cach 2 cam bien sieu am (cm)"));
+  Serial.println(F("  auto <on|off>        : Bat / Tat che do tu tranh vat can (AUTO)"));
+  Serial.println(F("  gps | mic | vis      : Xem du lieu GPS / Micro INMP441 / ESP32-CAM"));
+  Serial.println(F("  safety | espnow      : Xem chong roi, pin, PIR / trang thai Tay cam"));
+  Serial.println(F("  dfp <track>          : Thu phat file am thanh DFPlayer"));
+  Serial.println(F("  info                 : Xem trang thai he thong"));
+}
+
+static void scanI2CBus() {
+  Serial.println(F("[I2C] Scanning 7-bit addresses (0x01..0x7F)..."));
+  int count = 0;
+  for (uint8_t addr = 1; addr < 127; ++addr) {
+    Wire.beginTransmission(addr);
+    if (Wire.endTransmission() == 0) {
+      Serial.printf("  -> I2C ACK at 0x%02X\n", addr);
+      count++;
+    }
+  }
+  Serial.println(F("[I2C] Probing LU9685 pingI2C (7-bit 0x00..0x1F & 0x40..0x5F)..."));
+  for (uint8_t addr = 0x00; addr <= 0x1F; ++addr) {
+    if (LU9685Driver::pingI2C(addr, Wire)) {
+      Serial.printf("  -> LU9685 ping OK at 0x%02X\n", addr);
+      count++;
+    }
+  }
+  for (uint8_t addr = 0x40; addr <= 0x5F; ++addr) {
+    if (LU9685Driver::pingI2C(addr, Wire)) {
+      Serial.printf("  -> LU9685 ping OK at 0x%02X\n", addr);
+      count++;
+    }
+  }
+  if (count == 0) {
+    Serial.printf("  (No I2C devices found on Wire - check SDA=%d, SCL=%d, GND, VCC)\n",
+                  PIN_I2C_SDA, PIN_I2C_SCL);
+  }
+  Serial.printf("[I2C-IMU] Scanning Wire1 (SDA=%d, SCL=%d)...\n", PIN_IMU_SDA, PIN_IMU_SCL);
+  int imuCount = 0;
+  for (uint8_t addr = 1; addr < 127; ++addr) {
+    Wire1.beginTransmission(addr);
+    if (Wire1.endTransmission() == 0) {
+      Serial.printf("  -> Wire1 I2C ACK at 0x%02X\n", addr);
+      imuCount++;
+    }
+  }
+  if (imuCount == 0) {
+    Serial.printf("  (No I2C devices found on Wire1 - check SDA=%d, SCL=%d)\n",
+                  PIN_IMU_SDA, PIN_IMU_SCL);
+  }
+}
+
+static void printInfo() {
+  Serial.println(F("\n--- SYSTEM INFO ---"));
+  if (lu9685.getTransport() == LU9685Driver::Transport::I2C) {
+    Serial.printf("LU9685: Connected via I2C (addr 0x%02X)\n", lu9685.getAddress());
+  } else if (lu9685.getTransport() == LU9685Driver::Transport::UART) {
+    Serial.println(F("LU9685: Connected via UART (9600 baud)"));
+  } else {
+    Serial.println(F("LU9685: NOT DETECTED on I2C (run 'scan')"));
+  }
+  Serial.printf("Mode: %s | PWM: %s | Balance: %s | OpMode: %s | L1=%.1fmm L2=%.1fmm\n",
+                dog.getModeName(), dog.isEnabled() ? "ON" : "OFF",
+                dog.isBalanceEnabled() ? "ON" : "OFF",
+                (g_opMode == OP_GUARD_STAY) ? "GUARD_STAY" : "GUIDE_AUTO",
+                dog.getL1(), dog.getL2());
+  if (imu.isConnected()) {
+    Serial.printf("MPU6050: Connected on Wire1 at 0x%02X | Roll=%+.1f deg | Pitch=%+.1f deg\n",
+                  imu.getAddress(), imu.getRoll(), imu.getPitch());
+  } else {
+    Serial.printf("MPU6050: NOT DETECTED on Wire1 (SDA=%d, SCL=%d)\n", PIN_IMU_SDA, PIN_IMU_SCL);
+  }
+  Serial.printf("USS (L:%d/%d R:%d/%d): L=%.1f cm | R=%.1f cm | AUTO=%s\n",
+                PIN_USS_L_TRIG, PIN_USS_L_ECHO, PIN_USS_R_TRIG, PIN_USS_R_ECHO,
+                uss.getLeftCm(), uss.getRightCm(), autoAvoid.getStateName());
+  Serial.printf("GPS (RX=%d, TX=%d): rx=%s | fix=%s | sats=%u | lat=%.6f lon=%.6f | NMEA=%lu\n",
+                PIN_GPS_RX, PIN_GPS_TX,
+                gps.isReceiving() ? "YES" : "NO",
+                gps.hasFix() ? "YES" : "NO",
+                gps.getSatellites(), gps.getLat(), gps.getLon(),
+                static_cast<unsigned long>(gps.getSentencesOk()));
+#if ENABLE_MAIN_MIC
+  Serial.printf("MIC INMP441 (SCK=%d, WS=%d, SD=%d): %s | RMS=%.1f | Voice=%s\n",
+                PIN_MIC_SCK, PIN_MIC_WS, PIN_MIC_SD,
+                mic.isInitialized() ? "OK" : "ERR",
+                mic.getRmsLevel(), mic.isVoiceActive() ? "YES" : "NO");
+#else
+  Serial.println(F("MIC INMP441: NONE on Main (moved to Smart Handle ESP32)"));
+#endif
+  Serial.printf("CAM UART1 (RX=%d, TX=%d): %s | Hazard=%u Dir=%s Label=%s IP=%s\n",
+                PIN_CAM_RX, PIN_CAM_TX,
+                vision.isConnected() ? "ONLINE" : "OFFLINE",
+                vision.getHazardLevel(), vision.getDirection().c_str(),
+                vision.getLabel().c_str(), vision.getCamIp().c_str());
+  Serial.printf("Safety: PCF8574=%s | Drop=%s | Radar(23)=%s | VBAT=%.2fV (%u%%)\n",
+                safety.isPcfDetected() ? "OK" : "NONE",
+                safety.isDropDetected() ? "ALERT" : "SAFE",
+                safety.isRadarHumanDetected() ? "HUMAN" : "IDLE",
+                safety.getBatteryVolts(), safety.getBatteryPct());
+  Serial.printf("ESP-NOW Handle: Paired=%s | Alive=%s | Failsafe=%s\n",
+                espNow.hasEverConnected() ? "YES" : "NO",
+                espNow.isLinkAlive() ? "YES" : "NO",
+                espNow.isFailsafeTriggered() ? "TRIGGERED" : "OK");
+  Serial.printf("WiFi AP : RobotDog-ESP32 (pass: 12345678) -> http://192.168.4.1\n");
+  if (WiFi.status() == WL_CONNECTED) {
+    Serial.printf("WiFi STA: %s -> http://%s (or http://robotdog.local)\n",
+                  WiFi.SSID().c_str(), WiFi.localIP().toString().c_str());
+  } else {
+    Serial.println(F("WiFi STA: Not connected"));
+  }
+}
+
+static void handleSerialCommand(String line) {
+  line.trim();
+  if (line.length() == 0) {
+    return;
+  }
+
+  String tokens[8];
+  int nTok = 0;
+  int start = 0;
+  while (start < static_cast<int>(line.length()) && nTok < 8) {
+    int sp = line.indexOf(' ', start);
+    if (sp < 0) {
+      tokens[nTok++] = line.substring(start);
+      break;
+    }
+    if (sp > start) {
+      tokens[nTok++] = line.substring(start, sp);
+    }
+    start = sp + 1;
+  }
+  if (nTok == 0) {
+    return;
+  }
+
+  String cmd = tokens[0];
+  cmd.toLowerCase();
+
+  if (cmd == "help" || cmd == "?") {
+    printHelp();
+  } else if (cmd == "info") {
+    printInfo();
+  } else if (cmd == "scan") {
+    scanI2CBus();
+  } else if (cmd == "gps") {
+    Serial.printf("[GPS] rx=%s | fix=%s | sats=%u | lat=%.6f | lon=%.6f | sentences=%lu\n",
+                  gps.isReceiving() ? "YES" : "NO",
+                  gps.hasFix() ? "YES" : "NO",
+                  gps.getSatellites(), gps.getLat(), gps.getLon(),
+                  static_cast<unsigned long>(gps.getSentencesOk()));
+  } else if (cmd == "mic") {
+#if ENABLE_MAIN_MIC
+    Serial.printf("[MIC] init=%s | RMS=%.1f | Peak=%.1f | Voice=%s\n",
+                  mic.isInitialized() ? "OK" : "ERR",
+                  mic.getRmsLevel(), mic.getPeakLevel(),
+                  mic.isVoiceActive() ? "YES" : "NO");
+#else
+    Serial.println(F("[MIC] Disabled on Main ESP32 (INMP441 is wired to Smart Handle)"));
+#endif
+  } else if (cmd == "vis") {
+    Serial.printf("[CAM] connected=%s | hazard=%u | dir=%s | action=%s | label=%s | ip=%s\n",
+                  vision.isConnected() ? "YES" : "NO",
+                  vision.getHazardLevel(), vision.getDirection().c_str(),
+                  vision.getAction().c_str(), vision.getLabel().c_str(),
+                  vision.getCamIp().c_str());
+  } else if (cmd == "viscmd" && nTok >= 2) {
+    String arg = line.substring(7);
+    arg.trim();
+    vision.sendCommand(arg.c_str());
+    Serial.printf("[CAM] Sent UART1 cmd: %s\n", arg.c_str());
+  } else if (cmd == "safety") {
+    Serial.printf("[SAFETY] PCF8574=%s | drop=%s | radar(23)=%s | pir(39)=%s | VBAT=%.2fV (%u%%)\n",
+                  safety.isPcfDetected() ? "YES" : "NO",
+                  safety.isDropDetected() ? "ALERT" : "SAFE",
+                  safety.isRadarHumanDetected() ? "HUMAN" : "IDLE",
+                  safety.isPirTriggered() ? "TRIG" : "IDLE",
+                  safety.getBatteryVolts(), safety.getBatteryPct());
+  } else if (cmd == "radar") {
+    Serial.printf("[RADAR] GPIO23(OUT)=%d | GPIO18=%d | GPIO19=%d | GPIO39(PIR)=%d | Human=%s\n",
+                  digitalRead(PIN_RADAR_OUT), digitalRead(PIN_RADAR_TX),
+                  digitalRead(PIN_RADAR_RX), digitalRead(PIN_PIR_REAR),
+                  safety.isRadarHumanDetected() ? "YES" : "NO");
+  } else if (cmd == "espnow") {
+    Serial.printf("[ESPNOW] paired=%s | alive=%s | failsafe=%s | age=%lums | HBat=%u%%\n",
+                  espNow.hasEverConnected() ? "YES" : "NO",
+                  espNow.isLinkAlive() ? "YES" : "NO",
+                  espNow.isFailsafeTriggered() ? "YES" : "NO",
+                  static_cast<unsigned long>(espNow.getLastRxAgeMs()),
+                  espNow.getLastCommand().handleBatPct);
+  } else if (cmd == "dfp" && nTok >= 2) {
+    uint16_t tr = static_cast<uint16_t>(tokens[1].toInt());
+    uint8_t dfpCmd = (nTok >= 3 && tokens[2].toInt() == 3) ? 0x03 : 0x12;
+    safety.ensureDfpInit();
+    uint8_t rx[20] = {0};
+    int nRx = safety.queryDfp(dfpCmd, static_cast<uint8_t>((tr >> 8) & 0xFF),
+                              static_cast<uint8_t>(tr & 0xFF), rx, sizeof(rx), 0x01, 250);
+    Serial.printf("[DFP] Play track %u (cmd=0x%02X) | RX(%d):", tr, dfpCmd, nRx);
+    for (int i = 0; i < nRx; ++i) {
+      Serial.printf(" %02X", rx[i]);
+    }
+    Serial.println();
+  } else if (cmd == "dfpprobe") {
+    uint8_t rx[20] = {0};
+    int n1 = safety.queryDfp(0x42, 0, 0, rx, sizeof(rx), 0x00, 250);
+    Serial.printf("[DFP-PROBE 0x42 Status] RX(%d):", n1);
+    for (int i = 0; i < n1; ++i) Serial.printf(" %02X", rx[i]);
+    Serial.println();
+    int n2 = safety.queryDfp(0x48, 0, 0, rx, sizeof(rx), 0x00, 250);
+    Serial.printf("[DFP-PROBE 0x48 TF Files] RX(%d):", n2);
+    for (int i = 0; i < n2; ++i) Serial.printf(" %02X", rx[i]);
+    Serial.println();
+  } else if (cmd == "home") {
+    dog.moveToHome();
+    Serial.println(F("-> HOME (90 deg + trim)"));
+  } else if (cmd == "stand") {
+    dog.moveToStand();
+    Serial.println(F("-> STAND"));
+  } else if (cmd == "sit") {
+    dog.moveToSit();
+    Serial.println(F("-> SIT"));
+  } else if (cmd == "lie") {
+    dog.moveToLie();
+    Serial.println(F("-> LIE"));
+  } else if (cmd == "wave") {
+    Serial.println(F("-> WAVE"));
+    dog.waveHello();
+  } else if (cmd == "walk" || cmd == "fwd") {
+    dog.setMode(RobotMode::WALK_FWD);
+    Serial.println(F("-> WALK_FWD"));
+  } else if (cmd == "crawl") {
+    dog.setMode(RobotMode::CRAWL_FWD);
+    Serial.println(F("-> CRAWL_FWD (3-leg static stable)"));
+  } else if (cmd == "back") {
+    dog.setMode(RobotMode::WALK_BACK);
+    Serial.println(F("-> WALK_BACK"));
+  } else if (cmd == "left") {
+    dog.setMode(RobotMode::TURN_LEFT);
+    Serial.println(F("-> TURN_LEFT"));
+  } else if (cmd == "right") {
+    dog.setMode(RobotMode::TURN_RIGHT);
+    Serial.println(F("-> TURN_RIGHT"));
+  } else if (cmd == "sleft") {
+    dog.setMode(RobotMode::STRAFE_LEFT);
+    Serial.println(F("-> STRAFE_LEFT"));
+  } else if (cmd == "sright") {
+    dog.setMode(RobotMode::STRAFE_RIGHT);
+    Serial.println(F("-> STRAFE_RIGHT"));
+  } else if (cmd == "stop") {
+    autoAvoid.setEnabled(false);
+    dog.setMode(RobotMode::POSE);
+    Serial.println(F("-> STOP (STAND)"));
+  } else if (cmd == "off") {
+    autoAvoid.setEnabled(false);
+    dog.disableAllServos();
+    Serial.println(F("-> PWM OFF"));
+  } else if (cmd == "s" && nTok >= 3) {
+    int ch = tokens[1].toInt();
+    int ang = tokens[2].toInt();
+    if (ch < 0 || ch >= NUM_SERVOS || ang < 0 || ang > 180) {
+      Serial.println(F("Invalid channel (0..11) or angle (0..180)"));
+    } else if (dog.setRawServo(static_cast<uint8_t>(ch), static_cast<uint8_t>(ang))) {
+      Serial.printf("-> CH %d = %d deg\n", ch, ang);
+    } else {
+      Serial.println(F("LU9685 write failed"));
+    }
+  } else if (cmd == "leg" && nTok >= 5) {
+    int leg = parseLegName(tokens[1]);
+    if (leg < 0) {
+      Serial.println(F("Invalid leg (use fl, fr, rl, rr)"));
+    } else {
+      LegAngles a{tokens[2].toFloat(), tokens[3].toFloat(), tokens[4].toFloat()};
+      dog.setLegAngles(static_cast<LegIndex>(leg), a);
+    }
+  } else if (cmd == "ik" && nTok >= 5) {
+    int leg = parseLegName(tokens[1]);
+    if (leg < 0) {
+      Serial.println(F("Invalid leg (use fl, fr, rl, rr)"));
+    } else {
+      FootTarget f{tokens[2].toFloat(), tokens[3].toFloat(), tokens[4].toFloat()};
+      dog.setManualLegFoot(static_cast<LegIndex>(leg), f);
+    }
+  } else if (cmd == "trim" && nTok >= 3) {
+    int ch = tokens[1].toInt();
+    int t = tokens[2].toInt();
+    if (ch >= 0 && ch < NUM_SERVOS) {
+      dog.setServoTrim(static_cast<uint8_t>(ch), static_cast<int8_t>(constrain(t, -45, 45)));
+    }
+  } else if (cmd == "standcal" && nTok >= 3) {
+    int ch = tokens[1].toInt();
+    int deg = constrain(tokens[2].toInt(), 0, 180);
+    if (ch >= 0 && ch < NUM_SERVOS) {
+      dog.setServoStandAngle(static_cast<uint8_t>(ch), static_cast<uint8_t>(deg), true);
+    }
+  } else if (cmd == "capture") {
+    dog.captureCurrentAsStand();
+  } else if (cmd == "capsit") {
+    dog.captureCurrentAsSit();
+    dog.saveCalibration();
+  } else if (cmd == "caplie") {
+    dog.captureCurrentAsLie();
+    dog.saveCalibration();
+  } else if (cmd == "capwave") {
+    dog.captureCurrentAsWave();
+    dog.saveCalibration();
+  } else if (cmd == "dir" && nTok >= 3) {
+    int ch = tokens[1].toInt();
+    int d = tokens[2].toInt();
+    if (ch >= 0 && ch < NUM_SERVOS) {
+      dog.setServoDirection(static_cast<uint8_t>(ch), static_cast<int8_t>(d));
+    }
+  } else if (cmd == "link" && nTok >= 3) {
+    dog.setLinkLengths(tokens[1].toFloat(), tokens[2].toFloat());
+  } else if (cmd == "gait" && nTok >= 5) {
+    dog.setGaitParams(tokens[1].toFloat(), tokens[2].toFloat(),
+                      tokens[3].toFloat(), static_cast<uint16_t>(tokens[4].toInt()));
+  } else if (cmd == "steer" && nTok >= 2) {
+    dog.setSteerTrim(static_cast<int8_t>(tokens[1].toInt()));
+    dog.saveCalibration();
+  } else if (cmd == "imu") {
+    if (imu.isConnected()) {
+      Serial.printf("MPU6050 (0x%02X): Roll=%+.2f deg | Pitch=%+.2f deg\n",
+                    imu.getAddress(), imu.getRoll(), imu.getPitch());
+    } else {
+      Serial.println(F("MPU6050 not detected"));
+    }
+  } else if (cmd == "imucal") {
+    Serial.println(imu.calibrate(80) ? F("-> IMU calibrated") : F("-> IMU cal failed"));
+  } else if (cmd == "balance") {
+    bool en = (nTok >= 2) ? (tokens[1] == "on" || tokens[1] == "1") : !dog.isBalanceEnabled();
+    dog.setBalanceEnabled(en);
+    Serial.printf("-> Self-balance = %s\n", en ? "ON" : "OFF");
+  } else if (cmd == "uss") {
+    Serial.printf("USS: Left=%.1f cm | Right=%.1f cm | AUTO=%s\n",
+                  uss.getLeftCm(), uss.getRightCm(), autoAvoid.getStateName());
+  } else if (cmd == "auto") {
+    bool en = (nTok >= 2) ? (tokens[1] == "on" || tokens[1] == "1") : !autoAvoid.isEnabled();
+    autoAvoid.setEnabled(en);
+    if (!en) dog.setMode(RobotMode::POSE);
+    Serial.printf("-> AUTO obstacle avoid = %s\n", en ? "ON" : "OFF");
+  } else if (cmd == "save") {
+    dog.saveCalibration();
+    Serial.println(F("-> Calibration saved to Flash (NVS)"));
+  } else if (cmd == "resetcal") {
+    dog.resetCalibration();
+    Serial.println(F("-> Calibration reset to defaults"));
+  } else {
+    Serial.println(F("Unknown command. Type 'help'."));
+  }
+}
+
+static void handleSmartHandleCommand(const HandleToRobotPacket &cmd) {
+  g_opMode = cmd.opMode;
+
+  // Emergency SOS from Handle trigger
+  if (cmd.flags & HFLAG_SOS) {
+    autoAvoid.setEnabled(false);
+    g_joystickDriving = false;
+    dog.setMode(RobotMode::POSE);
+    safety.playVoiceTrack(4); // SOS alert track
+    return;
+  }
+
+  // Mode B: Guard Stay mode -> stand still and watch rear PIR
+  if (g_opMode == OP_GUARD_STAY) {
+    autoAvoid.setEnabled(false);
+    g_joystickDriving = false;
+    if (dog.isWalkingMode()) {
+      dog.setMode(RobotMode::POSE);
+    }
+    return;
+  }
+
+  // Speed scale from Joystick / Potentiometer (40%..150%) -> cycleMs (450..1400ms)
+  uint8_t sp = constrain(cmd.speedScale, 40, 150);
+  uint16_t targetCycle = static_cast<uint16_t>(constrain((80000UL / sp), 450UL, 1400UL));
+  dog.setGaitParams(dog.getStandHeight(), dog.getStride(), dog.getStepHeight(), targetCycle);
+
+  // Confirm click toggles AutoAvoid when in GUIDE_AUTO
+  static bool prevConfirm = false;
+  bool curConfirm = (cmd.flags & HFLAG_CONFIRM) != 0;
+  if (curConfirm && !prevConfirm) {
+    autoAvoid.setEnabled(!autoAvoid.isEnabled());
+    if (!autoAvoid.isEnabled()) {
+      dog.setMode(RobotMode::POSE);
+    }
+  }
+  prevConfirm = curConfirm;
+
+  // Smart Handle Btn C -> Trigger on-chip Money / OCR scan on ESP32-CAM over UART1
+  static bool prevOcr = false;
+  bool curOcr = (cmd.flags & HFLAG_OCR_REQ) != 0;
+  if (curOcr && !prevOcr) {
+    vision.sendCommand("MONEY:SCAN");
+    Serial.println(F("[HANDLE BTN C] Sent MONEY:SCAN to ESP32-CAM"));
+  }
+  prevOcr = curOcr;
+
+  // Analog Joystick override
+  if (cmd.joyY > 30) {
+    autoAvoid.setEnabled(false);
+    g_joystickDriving = true;
+    dog.setMode(RobotMode::WALK_FWD);
+  } else if (cmd.joyY < -30) {
+    autoAvoid.setEnabled(false);
+    g_joystickDriving = true;
+    dog.setMode(RobotMode::WALK_BACK);
+  } else if (cmd.joyX < -35) {
+    autoAvoid.setEnabled(false);
+    g_joystickDriving = true;
+    dog.setMode(RobotMode::TURN_LEFT);
+  } else if (cmd.joyX > 35) {
+    autoAvoid.setEnabled(false);
+    g_joystickDriving = true;
+    dog.setMode(RobotMode::TURN_RIGHT);
+  } else if (g_joystickDriving) {
+    g_joystickDriving = false;
+    dog.setMode(RobotMode::POSE);
+  }
+}
+
+void setup() {
+  WRITE_PERI_REG(RTC_CNTL_BROWN_OUT_REG, 0); // Prevent false USB-only brownout when radar+WiFi active
+  Serial.begin(115200);
+
+  bool luOk = lu9685.beginAutoI2C(PIN_I2C_SDA, PIN_I2C_SCL, 50);
+  dog.begin();
+
+  delay(200);
+  Serial.println(F("\nBooting Robot Dog ESP32 + LU9685..."));
+  if (luOk) {
+    Serial.printf("[OK] LU9685 I2C at 0x%02X (SDA=%d, SCL=%d)\n",
+                  lu9685.getAddress(), PIN_I2C_SDA, PIN_I2C_SCL);
+  } else {
+    Serial.printf("[WARN] LU9685 not detected on I2C (SDA=%d, SCL=%d)\n",
+                  PIN_I2C_SDA, PIN_I2C_SCL);
+  }
+
+  Wire1.begin(PIN_IMU_SDA, PIN_IMU_SCL, 100000);
+  Wire1.setTimeOut(50);
+  if (imu.begin(Wire1)) {
+    Serial.printf("[OK] MPU6050 on Wire1 0x%02X (SDA=%d, SCL=%d)\n",
+                  imu.getAddress(), PIN_IMU_SDA, PIN_IMU_SCL);
+  } else {
+    Serial.println(F("[WARN] MPU6050 not detected"));
+  }
+
+  uss.begin(PIN_USS_L_TRIG, PIN_USS_L_ECHO, PIN_USS_R_TRIG, PIN_USS_R_ECHO);
+  gps.begin(Serial2, PIN_GPS_RX, PIN_GPS_TX, GPS_BAUD);
+  Serial.printf("[OK] GPS NEO-6M UART2 initialized (RX=%d, TX=%d, %lu bps)\n",
+                PIN_GPS_RX, PIN_GPS_TX, static_cast<unsigned long>(GPS_BAUD));
+
+#if ENABLE_MAIN_MIC
+  if (mic.begin(PIN_MIC_SCK, PIN_MIC_WS, PIN_MIC_SD, 16000)) {
+    Serial.printf("[OK] INMP441 I2S0 Mic initialized (SCK=%d, WS=%d, SD=%d)\n",
+                  PIN_MIC_SCK, PIN_MIC_WS, PIN_MIC_SD);
+  } else {
+    Serial.println(F("[WARN] INMP441 Mic init failed"));
+  }
+#else
+  Serial.println(F("[INFO] INMP441 Mic disabled on Main (placed on Smart Handle)"));
+#endif
+
+  pinMode(PIN_RADAR_TX, INPUT);
+  pinMode(PIN_RADAR_RX, INPUT);
+  vision.begin(Serial1, PIN_CAM_RX, PIN_CAM_TX, CAM_UART_BAUD);
+  safety.begin(Wire, PCF8574_ADDR, PIN_PIR_REAR, PIN_VBAT_ADC, PIN_DFPLAYER_TX, PIN_DFPLAYER_RX, PIN_RADAR_OUT);
+
+  web.setTelemetry(&telemetry);
+  web.setVisionBridge(&vision);
+  web.begin("RobotDog-ESP32", "12345678", STA_WIFI_SSID, STA_WIFI_PASS);
+
+  if (espNow.begin()) {
+    Serial.printf("[OK] ESP-NOW initialized (WiFi ch=%d)\n", static_cast<int>(WiFi.channel()));
+  } else {
+    Serial.println(F("[WARN] ESP-NOW init failed"));
+  }
+
+  // Plug-and-play standalone startup: stand up and enable IMU self-balancing automatically
+  if (luOk) {
+    dog.moveToStand();
+    dog.setBalanceEnabled(true);
+    Serial.println(F("[AUTO] Robot Dog auto-stood with IMU Balance ON"));
+  }
+
+  printInfo();
+  printHelp();
+}
+
+void loop() {
+  while (Serial.available() > 0) {
+    char c = static_cast<char>(Serial.read());
+    if (c == '\n' || c == '\r') {
+      if (serialLine.length() > 0) {
+        handleSerialCommand(serialLine);
+        serialLine = "";
+      }
+    } else if (serialLine.length() < 120) {
+      serialLine += c;
+    }
+  }
+
+  if (imu.update()) {
+    dog.setImuAngles(imu.getRoll(), imu.getPitch());
+  } else if (dog.isBalanceEnabled() && !imu.isDataFresh(200)) {
+    dog.onImuStale();
+  }
+
+  uss.update();
+  gps.update();
+#if ENABLE_MAIN_MIC
+  mic.update();
+#endif
+  vision.update();
+  safety.update();
+
+  // Guard mode: 24GHz Radar human detection triggers voice alert (with 8s cooldown)
+  static bool prevRadarHuman = false;
+  bool radarNow = safety.isRadarHumanDetected();
+  if (g_opMode == OP_GUARD_STAY && radarNow && !prevRadarHuman) {
+    safety.playVoiceTrack(3, 8000);
+    Serial.println(F("[RADAR] Human detected in GUARD_STAY -> voice alert"));
+  }
+  prevRadarHuman = radarNow;
+
+  // Highest priority: Drop-off emergency stop (IR / U-slot)
+  if (safety.isDropDetected() && dog.isWalkingMode()) {
+    autoAvoid.setEnabled(false);
+    g_joystickDriving = false;
+    dog.setMode(RobotMode::POSE);
+    safety.playVoiceTrack(2);
+    Serial.println(F("[SAFETY] DROP DETECTED -> EMERGENCY STOP!"));
+  }
+
+  // Camera emergency stop when guiding
+  if (vision.isConnected() && vision.getHazardLevel() >= 3 && dog.isWalkingMode()) {
+    autoAvoid.setEnabled(false);
+    g_joystickDriving = false;
+    dog.setMode(RobotMode::POSE);
+    safety.playVoiceTrack(1);
+    Serial.printf("[VISION] EMERGENCY STOP (%s)\n", vision.getLabel().c_str());
+  }
+
+  // Process incoming Handle commands
+  if (espNow.hasNewCommand()) {
+    handleSmartHandleCommand(espNow.consumeCommand());
+  }
+
+  // Failsafe > 1s after Handle paired
+  if (espNow.isFailsafeTriggered() && dog.isWalkingMode()) {
+    autoAvoid.setEnabled(false);
+    g_joystickDriving = false;
+    dog.setMode(RobotMode::POSE);
+    safety.playVoiceTrack(5);
+    Serial.println(F("[FAILSAFE] Handle link lost >1s -> LOCK LEGS!"));
+  }
+
+  autoAvoid.update();
+  dog.update();
+  web.handleClient();
+
+  // Build ESP-NOW Telemetry packet & Web snapshot
+  RobotToHandlePacket tx{};
+  tx.magic = ESPNOW_MAGIC;
+  tx.seq = ++g_txSeq;
+  tx.ussCm[0] = static_cast<uint16_t>(constrain(uss.getLeftCm(), 0.0f, 999.0f));
+  tx.ussCm[1] = static_cast<uint16_t>(constrain(uss.getRightCm(), 0.0f, 999.0f));
+  tx.ussCm[2] = 999;
+  tx.ussCm[3] = 999;
+  tx.rollX10 = static_cast<int16_t>(imu.getRoll() * 10.0f);
+  tx.pitchX10 = static_cast<int16_t>(imu.getPitch() * 10.0f);
+  tx.gpsLatE7 = static_cast<int32_t>(gps.getLat() * 1e7);
+  tx.gpsLonE7 = static_cast<int32_t>(gps.getLon() * 1e7);
+  tx.gpsSats = gps.getSatellites();
+  tx.robotBatPct = safety.getBatteryPct();
+  tx.opMode = g_opMode;
+  tx.visHazard = vision.isConnected() ? vision.getHazardLevel() : 0;
+  tx.visDir = vision.isConnected() ? vision.getDirCode() : 0;
+
+  uint8_t rFlags = RFLAG_NONE;
+  if (safety.isDropDetected()) rFlags |= RFLAG_DROP;
+  if (safety.isRadarHumanDetected() || (g_opMode == OP_GUARD_STAY && safety.isPirTriggered())) rFlags |= RFLAG_PIR;
+  if (gps.hasFix()) rFlags |= RFLAG_GPS_FIX;
+  if (vision.isConnected()) rFlags |= RFLAG_CAM_OK;
+  if (espNow.isFailsafeTriggered()) rFlags |= RFLAG_FAILSAFE;
+  tx.flags = rFlags;
+
+  espNow.update(tx);
+
+  if (millis() - g_lastTelemMs >= 200) {
+    g_lastTelemMs = millis();
+    telemetry.gpsRx = gps.isReceiving();
+    telemetry.gpsFix = gps.hasFix();
+    telemetry.gpsLat = gps.getLat();
+    telemetry.gpsLon = gps.getLon();
+    telemetry.gpsSats = gps.getSatellites();
+    telemetry.gpsSentences = gps.getSentencesOk();
+#if ENABLE_MAIN_MIC
+    telemetry.micOk = mic.isInitialized();
+    telemetry.micRms = mic.getRmsLevel();
+    telemetry.micPeak = mic.getPeakLevel();
+    telemetry.micVoice = mic.isVoiceActive();
+#else
+    telemetry.micOk = false;
+    telemetry.micRms = 0.0f;
+    telemetry.micPeak = 0.0f;
+    telemetry.micVoice = false;
+#endif
+    telemetry.camConnected = vision.isConnected();
+    telemetry.visHazard = vision.getHazardLevel();
+    telemetry.visDir = vision.getDirection();
+    telemetry.visAction = vision.getAction();
+    telemetry.visLabel = vision.getLabel();
+    telemetry.camIp = vision.getCamIp();
+    telemetry.pcfOk = safety.isPcfDetected();
+    telemetry.dropAlert = safety.isDropDetected();
+    telemetry.pirAlert = safety.isPirTriggered();
+    telemetry.radarHuman = safety.isRadarHumanDetected();
+    telemetry.batPct = safety.getBatteryPct();
+    telemetry.batVolts = safety.getBatteryVolts();
+    telemetry.espNowPaired = espNow.hasEverConnected();
+    telemetry.espNowAlive = espNow.isLinkAlive();
+    telemetry.failsafe = espNow.isFailsafeTriggered();
+    telemetry.handleBatPct = espNow.getLastCommand().handleBatPct;
+    telemetry.opMode = g_opMode;
+  }
+}

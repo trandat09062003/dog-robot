@@ -1,0 +1,8 @@
+.pio/
+.cache/
+.vscode/
+.agents/
+__pycache__/
+*.pyc
+compile_commands.json
+~$*.docx
