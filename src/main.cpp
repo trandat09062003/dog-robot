@@ -454,6 +454,10 @@ static void handleSerialCommand(String line) {
 }
 
 static void handleSmartHandleCommand(const HandleToRobotPacket &cmd) {
+  if (cmd.handleIp[0] != 0) {
+    telemetry.handleIp = String(cmd.handleIp[0]) + "." + String(cmd.handleIp[1]) + "." +
+                         String(cmd.handleIp[2]) + "." + String(cmd.handleIp[3]);
+  }
   static uint8_t prevHandleOpMode = OP_GUIDE_AUTO;
   if (cmd.opMode != prevHandleOpMode) {
     g_opMode = cmd.opMode;
@@ -514,35 +518,71 @@ static void handleSmartHandleCommand(const HandleToRobotPacket &cmd) {
   bool curAiAsk = (cmd.flags & HFLAG_AI_ASK) != 0;
   if (curAiAsk && !prevAiAsk && (millis() - lastAiEdgeMs > 150)) {
     lastAiEdgeMs = millis();
+    telemetry.handleAiSeq++;
     safety.playVoiceTrack(6, 1500);
-    Serial.println(F("[HANDLE BTN A (D13)] Pressed -> Track 6"));
+    Serial.printf("[HANDLE BTN A (D13)] Pressed -> aiSeq=%lu Track 6\n",
+                  static_cast<unsigned long>(telemetry.handleAiSeq));
   }
   prevAiAsk = curAiAsk;
 
-  // Smart Handle Btn C -> Trigger on-chip Money / OCR scan on ESP32-CAM over UART1 + Wi-Fi UDP
+  // Smart Handle Btn C (Trắng 16) -> Trigger on-chip Money / OCR scan on ESP32-CAM over UART1 + Wi-Fi UDP
   static bool prevOcr = false;
+  static uint32_t lastOcrMs = 0;
   bool curOcr = (cmd.flags & HFLAG_OCR_REQ) != 0;
-  if (curOcr && !prevOcr) {
-    vision.sendCommand("MONEY:SCAN");
-    Serial.println(F("[HANDLE BTN C] Sent MONEY:SCAN to ESP32-CAM"));
+  if (curOcr && !prevOcr && (millis() - lastOcrMs > 250)) {
+    lastOcrMs = millis();
+    if (!vision.isConnected()) {
+      telemetry.moneySeq++;
+      telemetry.moneyDenom = "none";
+      safety.playVoiceTrack(20, 1200);
+      Serial.println(F("[HANDLE BTN C] CAM offline -> Track 20 (Chua xac dinh menh gia)"));
+    } else {
+      vision.sendCommand("MONEY:SCAN");
+      Serial.println(F("[HANDLE BTN C] Sent MONEY:SCAN to ESP32-CAM"));
+    }
   }
   prevOcr = curOcr;
 
-  // Analog Joystick override
+  // Smart Handle Btn D (Xanh lá 17) -> Enable 12 servos & Stand ready + status ACK
+  static bool prevStatReq = false;
+  static uint32_t lastStatMs = 0;
+  bool curStatReq = (cmd.flags & HFLAG_STAT_REQ) != 0;
+  if (curStatReq && !prevStatReq && (millis() - lastStatMs > 250)) {
+    lastStatMs = millis();
+    autoAvoid.setEnabled(false);
+    g_joystickDriving = false;
+    dog.moveToStand();
+    dog.setBalanceEnabled(true);
+    safety.playVoiceTrack(1, 1200);
+    Serial.println(F("[HANDLE BTN D] Stand + Enable 12 Servos"));
+  }
+  prevStatReq = curStatReq;
+
+  // Analog Joystick override -> automatically wake 12 servos (LU9685 PWM ON + Stand) before walking
+  auto ensureServosActive = [&]() {
+    if (!dog.isEnabled()) {
+      dog.moveToStand();
+      dog.setBalanceEnabled(true);
+    }
+  };
   if (cmd.joyY > 30) {
     autoAvoid.setEnabled(false);
+    ensureServosActive();
     g_joystickDriving = true;
     dog.setMode(RobotMode::WALK_FWD);
   } else if (cmd.joyY < -30) {
     autoAvoid.setEnabled(false);
+    ensureServosActive();
     g_joystickDriving = true;
     dog.setMode(RobotMode::WALK_BACK);
   } else if (cmd.joyX < -35) {
     autoAvoid.setEnabled(false);
+    ensureServosActive();
     g_joystickDriving = true;
     dog.setMode(RobotMode::TURN_LEFT);
   } else if (cmd.joyX > 35) {
     autoAvoid.setEnabled(false);
+    ensureServosActive();
     g_joystickDriving = true;
     dog.setMode(RobotMode::TURN_RIGHT);
   } else if (g_joystickDriving) {
@@ -674,6 +714,8 @@ void loop() {
 
   String moneyDenom;
   if (vision.consumeMoneyDenom(moneyDenom)) {
+    telemetry.moneySeq++;
+    telemetry.moneyDenom = moneyDenom;
     uint16_t mTrack = 0;
     if (moneyDenom == "1000") mTrack = 11;
     else if (moneyDenom == "2000") mTrack = 12;
@@ -684,9 +726,10 @@ void loop() {
     else if (moneyDenom == "100000") mTrack = 17;
     else if (moneyDenom == "200000") mTrack = 18;
     else if (moneyDenom == "500000") mTrack = 19;
+    else if (moneyDenom == "none") mTrack = 20;
     if (mTrack > 0) {
-      safety.playVoiceTrack(mTrack, 1500);
-      Serial.printf("[MONEY->DFP] Denom=%s VND -> Track %u\n", moneyDenom.c_str(), mTrack);
+      safety.playVoiceTrack(mTrack, 1200);
+      Serial.printf("[MONEY->DFP] Denom=%s -> Track %u\n", moneyDenom.c_str(), mTrack);
     }
   }
 

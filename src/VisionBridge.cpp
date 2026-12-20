@@ -30,8 +30,9 @@ void VisionBridge::sendCommand(const char *cmd) {
   if (_serial) {
     _serial->println(cmd);
   }
-  if (_udpReady && _udpCamIp[0] != 0) {
-    _udp.beginPacket(_udpCamIp, _udpCmdPort);
+  if (_udpReady) {
+    IPAddress dst = (_udpCamIp[0] != 0) ? _udpCamIp : IPAddress(255, 255, 255, 255);
+    _udp.beginPacket(dst, _udpCmdPort);
     _udp.print(cmd);
     _udp.print('\n');
     _udp.endPacket();

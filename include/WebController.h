@@ -54,9 +54,14 @@ struct RobotTelemetry {
   uint8_t handleFlags = 0;
   uint8_t handleMicRms = 0;
   uint32_t handleAgeMs = 999999;
+  uint32_t handleAiSeq = 0;
+  String handleIp = "0.0.0.0";
 
   bool dfpOk = false;
   uint8_t dfpFiles = 0;
+
+  uint32_t moneySeq = 0;
+  String moneyDenom = "none";
 };
 
 class WebController {

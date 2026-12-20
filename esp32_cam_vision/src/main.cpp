@@ -372,35 +372,55 @@ static void formatMoneyText(const String &rawDenom, String &denomOut, String &tt
   } else if (rawDenom == "500000") {
     denomOut = "500000"; ttsAscii = "500 nghin dong"; ttsVi = "500 nghìn đồng";
   } else {
-    denomOut = "none"; ttsAscii = "Chua nhan dien duoc"; ttsVi = "Chưa nhận diện được tờ tiền";
+    denomOut = "none"; ttsAscii = "Chua xac dinh menh gia"; ttsVi = "Chưa xác định mệnh giá";
   }
 }
 
-static void analyzeMoneyHsvOnChip(int w, int h, String &hsvDenom, float &hsvScore, float &skinRatio) {
+static String normalizeDenomStr(const String &rawDenom) {
+  if (rawDenom == "001000" || rawDenom == "1000") return "1000";
+  if (rawDenom == "002000" || rawDenom == "2000") return "2000";
+  if (rawDenom == "005000" || rawDenom == "5000") return "5000";
+  if (rawDenom == "010000" || rawDenom == "10000") return "10000";
+  if (rawDenom == "020000" || rawDenom == "20000") return "20000";
+  if (rawDenom == "050000" || rawDenom == "50000") return "50000";
+  if (rawDenom == "100000") return "100000";
+  if (rawDenom == "200000") return "200000";
+  if (rawDenom == "500000") return "500000";
+  return "none";
+}
+
+static void analyzeMoneyHsvOnChip(int w, int h, String &hsvDenom, float &hsvScore,
+                                    float &skinRatio, float &edgeAvg, float &colorRatio) {
   hsvDenom = "none";
   hsvScore = 0.0f;
   skinRatio = 0.0f;
+  edgeAvg = 0.0f;
+  colorRatio = 0.0f;
   if (!g_rgbBuf || w <= 0 || h <= 0) {
     return;
   }
 
-  const int x0 = w / 5;
-  const int x1 = (w * 4) / 5;
-  const int y0 = h / 5;
-  const int y1 = (h * 4) / 5;
+  const int x0 = (w * 18) / 100;
+  const int x1 = (w * 82) / 100;
+  const int y0 = (h * 14) / 100;
+  const int y1 = (h * 86) / 100;
 
   uint32_t total = 0;
   uint32_t skinCnt = 0;
+  uint32_t colorCnt = 0;
+  uint64_t edgeSum = 0;
   // Buckets: 0:10k, 1:20k, 2:50k, 3:100k, 4:200k, 5:500k
   uint32_t bins[6] = {0, 0, 0, 0, 0, 0};
   const char *binLabels[6] = {"10000", "20000", "50000", "100000", "200000", "500000"};
 
-  for (int y = y0; y < y1; y += 2) {
-    for (int x = x0; x < x1; x += 2) {
+  for (int y = y0; y < y1 - 2; y += 2) {
+    for (int x = x0; x < x1 - 2; x += 2) {
       int idx = (y * w + x) * 3;
       int b = g_rgbBuf[idx];
       int g = g_rgbBuf[idx + 1];
       int r = g_rgbBuf[idx + 2];
+      int idx2 = (y * w + x + 2) * 3;
+      edgeSum += abs(r - g_rgbBuf[idx2 + 2]) + abs(g - g_rgbBuf[idx2 + 1]) + abs(b - g_rgbBuf[idx2]);
 
       int maxC = max(r, max(g, b));
       int minC = min(r, min(g, b));
@@ -409,7 +429,7 @@ static void analyzeMoneyHsvOnChip(int w, int h, String &hsvDenom, float &hsvScor
       int s = (maxC == 0) ? 0 : (delta * 255) / maxC;
       total++;
 
-      if (v < 45 || (v > 248 && s < 25)) {
+      if (v < 40 || (v > 248 && s < 25)) {
         continue;
       }
 
@@ -425,22 +445,26 @@ static void analyzeMoneyHsvOnChip(int w, int h, String &hsvDenom, float &hsvScor
         if (hue < 0.0f) hue += 360.0f;
       }
 
-      if ((hue <= 22.0f || hue >= 346.0f) && s >= 28 && s <= 165 && v >= 75 && v <= 238 &&
-          r > g && g > b && (r - g) >= 8) {
+      bool isSkin = (hue <= 22.0f || hue >= 346.0f) && s >= 28 && s <= 155 && v >= 75 && v <= 238 &&
+                    r > g && g > b && (r - g) >= 8 && (r - g) < 34;
+      if (isSkin) {
         skinCnt++;
       }
+      if (s >= 38 && v >= 45 && v <= 245 && !isSkin) {
+        colorCnt++;
+      }
 
-      if ((hue >= 340.0f || hue <= 15.0f) && s >= 72 && v >= 55 && (r - g) >= 26) {
+      if ((hue >= 338.0f || hue <= 18.0f) && s >= 62 && v >= 55 && (r - g) >= 20 && (r - b) >= 28) {
         bins[4]++; // 200k (Do / Nau do)
-      } else if (hue >= 175.0f && hue <= 208.0f && s >= 55 && v >= 55 && b > r + 18) {
+      } else if (hue >= 168.0f && hue <= 204.0f && s >= 42 && v >= 50 && b > r + 10 && g > r + 6) {
         bins[5]++; // 500k (Xanh lo / Cyan)
-      } else if (hue >= 209.0f && hue <= 248.0f && s >= 55 && v >= 50) {
+      } else if (hue >= 198.0f && hue <= 248.0f && s >= 48 && v >= 48 && b > r + 14 && b >= g) {
         bins[1]++; // 20k (Xanh duong dam)
-      } else if (hue >= 68.0f && hue <= 145.0f && s >= 42 && v >= 50) {
+      } else if (hue >= 65.0f && hue <= 155.0f && s >= 38 && v >= 48 && g > r + 4) {
         bins[3]++; // 100k (Xanh la reu)
-      } else if (hue >= 292.0f && hue <= 339.0f && s >= 45 && v >= 55) {
+      } else if (hue >= 286.0f && hue <= 340.0f && s >= 38 && v >= 52 && r > g + 8) {
         bins[2]++; // 50k (Hong / Tim)
-      } else if (hue >= 26.0f && hue <= 58.0f && s >= 55 && v >= 70) {
+      } else if (hue >= 22.0f && hue <= 56.0f && s >= 48 && v >= 65 && r > b + 18 && g > b + 8) {
         bins[0]++; // 10k (Vang nau)
       }
     }
@@ -450,6 +474,8 @@ static void analyzeMoneyHsvOnChip(int w, int h, String &hsvDenom, float &hsvScor
     return;
   }
   skinRatio = static_cast<float>(skinCnt) / static_cast<float>(total);
+  edgeAvg = static_cast<float>(edgeSum) / static_cast<float>(total * 3);
+  colorRatio = static_cast<float>(colorCnt) / static_cast<float>(total);
 
   int bestIdx = -1;
   uint32_t bestCnt = 0;
@@ -508,11 +534,13 @@ static MoneyResult detectMoneyOnChip(bool pushUart) {
     return out;
   }
 
-  // 1) Phan tich mau HSV on-chip TRUOC tren anh 320x240 goc (bo sung 200k/500k + loc da tay)
+  // 1) Phan tich mau HSV + do net on-chip TRUOC tren anh 320x240 goc
   String hsvDenom;
   float hsvScore = 0.0f;
   float skinRatio = 0.0f;
-  analyzeMoneyHsvOnChip(w, h, hsvDenom, hsvScore, skinRatio);
+  float edgeAvg = 0.0f;
+  float colorRatio = 0.0f;
+  analyzeMoneyHsvOnChip(w, h, hsvDenom, hsvScore, skinRatio, edgeAvg, colorRatio);
 
   // 2) Thu nho in-place 320x240 -> 96x96 ngay trong g_rgbBuf (du 230,400B cho buoc crop trung gian)
   ei::image::processing::crop_and_interpolate_rgb888(
@@ -528,17 +556,24 @@ static MoneyResult detectMoneyOnChip(bool pushUart) {
 
   String eiBestLabel = "";
   float eiBestConf = 0.0f;
+  String eiHsvMatchLabel = "";
+  float eiHsvMatchConf = 0.0f;
   uint16_t bx = 0, by = 0, bw = 0, bh = 0;
   if (eiErr == EI_IMPULSE_OK) {
     for (uint32_t i = 0; i < result.bounding_boxes_count; ++i) {
       ei_impulse_result_bounding_box_t bb = result.bounding_boxes[i];
-      if (bb.value > eiBestConf && bb.label != nullptr) {
+      if (!bb.label) continue;
+      if (bb.value > eiBestConf) {
         eiBestConf = bb.value;
         eiBestLabel = String(bb.label);
         bx = static_cast<uint16_t>(bb.x);
         by = static_cast<uint16_t>(bb.y);
         bw = static_cast<uint16_t>(bb.width);
         bh = static_cast<uint16_t>(bb.height);
+      }
+      if (hsvDenom != "none" && normalizeDenomStr(String(bb.label)) == hsvDenom && bb.value > eiHsvMatchConf) {
+        eiHsvMatchConf = bb.value;
+        eiHsvMatchLabel = String(bb.label);
       }
     }
   } else {
@@ -555,25 +590,42 @@ static MoneyResult detectMoneyOnChip(bool pushUart) {
   out.hsvScore = hsvScore;
 
   String finalRaw = "none";
-  if (eiBestConf >= 0.45f) {
+  String eiNorm = normalizeDenomStr(eiBestLabel);
+  if (edgeAvg < 6.5f && eiBestConf < 0.72f) {
+    // Khung hinh qua phang / mo (tuong trong, mat ban tron) -> tranh nhan nham
+    finalRaw = "none";
+  } else if (eiHsvMatchConf >= 0.36f && hsvScore >= 0.14f) {
+    // CA Edge Impulse va Mau Polymer cung khop mot menh gia -> do tin cay cao nhat
+    finalRaw = hsvDenom;
+    out.confidence = min(0.96f, max(eiHsvMatchConf + 0.18f, hsvScore + 0.45f));
+    out.source = "ei+hsv";
+  } else if (eiBestConf >= 0.44f) {
     bool polymerOverride =
-        ((hsvDenom == "200000" || hsvDenom == "500000") && hsvScore >= 0.25f && eiBestConf < 0.72f) ||
-        (hsvDenom == "20000" && hsvScore >= 0.16f && (eiBestLabel == "002000" || eiBestLabel == "2000") && eiBestConf < 0.78f) ||
-        (hsvDenom == "50000" && hsvScore >= 0.20f && (eiBestLabel == "005000" || eiBestLabel == "5000") && eiBestConf < 0.75f) ||
-        (hsvDenom == "100000" && hsvScore >= 0.20f && (eiBestLabel == "010000" || eiBestLabel == "10000") && eiBestConf < 0.75f);
+        (skinRatio < 0.50f && hsvScore >= 0.18f && eiBestConf < 0.78f &&
+         ((hsvDenom == "200000" || hsvDenom == "500000") ||
+          (hsvDenom == "20000" && (eiNorm == "2000" || eiNorm == "500000" || eiNorm == "100000")) ||
+          (hsvDenom == "50000" && (eiNorm == "5000" || eiNorm == "200000")) ||
+          (hsvDenom == "100000" && (eiNorm == "10000" || eiNorm == "20000")) ||
+          (hsvDenom == "10000" && eiNorm == "1000")));
     if (polymerOverride) {
       finalRaw = hsvDenom;
-      out.confidence = max(eiBestConf, min(0.88f, hsvScore + 0.42f));
+      out.confidence = max(eiBestConf, min(0.90f, hsvScore + 0.46f));
       out.source = "ei+hsv";
-    } else {
+    } else if ((eiBestConf >= 0.78f && (colorRatio >= 0.10f || eiNorm == "1000" || eiNorm == "2000" || eiNorm == "5000")) ||
+               (eiBestConf >= 0.56f && hsvScore >= 0.11f && eiNorm == hsvDenom)) {
       finalRaw = eiBestLabel;
       out.confidence = eiBestConf;
       out.source = "edge_impulse";
+    } else if (skinRatio < 0.48f && hsvScore >= 0.19f && edgeAvg >= 8.0f) {
+      finalRaw = hsvDenom;
+      out.confidence = min(0.88f, hsvScore + 0.40f);
+      out.source = "onchip_hsv";
     }
-  } else if (skinRatio < 0.55f &&
-             (((hsvDenom == "200000" || hsvDenom == "500000" || hsvDenom == "20000") && hsvScore >= 0.20f) || hsvScore >= 0.28f)) {
+  } else if (skinRatio < 0.48f && edgeAvg >= 8.0f &&
+             (((hsvDenom == "200000" || hsvDenom == "500000" || hsvDenom == "20000") && hsvScore >= 0.17f) ||
+              hsvScore >= 0.24f)) {
     finalRaw = hsvDenom;
-    out.confidence = min(0.89f, hsvScore + 0.35f);
+    out.confidence = min(0.89f, hsvScore + 0.38f);
     out.source = "onchip_hsv";
   }
 
@@ -583,17 +635,19 @@ static MoneyResult detectMoneyOnChip(bool pushUart) {
 
   g_lastMoney = out;
 
-  if (out.ok && pushUart) {
-    VisionResult vres;
-    vres.hazardLevel = 0;
-    vres.direction = "NONE";
-    vres.action = "GO";
-    vres.label = "vnd_" + out.denom;
-    vres.tts = out.tts;
-    vres.updatedMs = millis();
-    vres.fromServer = false;
-    g_lastVision = vres;
-    sendVisionToRobot(vres);
+  if (pushUart) {
+    if (out.ok) {
+      VisionResult vres;
+      vres.hazardLevel = 0;
+      vres.direction = "NONE";
+      vres.action = "GO";
+      vres.label = "vnd_" + out.denom;
+      vres.tts = out.tts;
+      vres.updatedMs = millis();
+      vres.fromServer = false;
+      g_lastVision = vres;
+      sendVisionToRobot(vres);
+    }
     String mLine = String("$MONEY,") + out.denom + "\n";
     RobotUart.print(mLine);
     sendUdpLine(mLine);
@@ -697,7 +751,6 @@ static void handleRoot() {
                   "<button class='ok' onclick='scanMoney()'>Chụp &amp; Nhận Diện Tiền</button>"
                   "<button onclick='snapOnce()'>Chụp 1 Ảnh Mới</button>"
                   "<button id='btnAuto' class='sec' onclick='toggleAuto()'>Tự chụp &amp; quét: TẮT</button>"
-                  "<button id='btnVoice' class='on' onclick='toggleVoice()'>Giọng nói: BẬT</button>"
                   "<button class='sec' onclick='toggleFlash()'>Bật / Tắt Flash</button>"
                   "</div>"
                   "<div id='resBox' class='res'>"
@@ -735,8 +788,7 @@ static void handleRoot() {
                   "ctx.strokeStyle='#22c55e';ctx.lineWidth=3;ctx.strokeRect(rx,ry,rw,rh);"
                   "ctx.fillStyle='#22c55e';ctx.font='bold 14px sans-serif';"
                   "ctx.fillText(Number(j.denom).toLocaleString('vi-VN')+'d ('+Math.round(j.confidence*100)+'%)',rx,Math.max(16,ry-4));}}"
-                  "function speakVi(t){if(!voiceOn)return;const now=Date.now();if(t===lastSpoken&&now-lastSpokenAt<2500)return;"
-                  "lastSpoken=t;lastSpokenAt=now;try{if('speechSynthesis' in window){speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);u.lang='vi-VN';speechSynthesis.speak(u);}}catch(e){}}"
+                  "function speakVi(t){}"
                   "async function scanMoney(){if(busy)return;busy=true;const val=document.getElementById('mVal'),sub=document.getElementById('mSub'),bar=document.getElementById('mBar'),box=document.getElementById('resBox');"
                   "try{const r=await fetch('/money');const j=await r.json();"
                   "const img=document.getElementById('camImg');img.onload=()=>drawOverlay(j);img.src='/last.jpg?t='+Date.now();"
@@ -757,8 +809,7 @@ static void handleRoot() {
                   "function toggleAuto(){autoOn=!autoOn;const b=document.getElementById('btnAuto');clearInterval(timer);"
                   "if(autoOn){b.innerText='Tự chụp & quét: BẬT';b.className='ok on';scanMoney();timer=setInterval(scanMoney,1400);}"
                   "else{b.innerText='Tự chụp & quét: TẮT';b.className='sec';}}"
-                  "function toggleVoice(){voiceOn=!voiceOn;const b=document.getElementById('btnVoice');"
-                  "b.innerText=voiceOn?'Giọng nói: BẬT':'Giọng nói: TẮT';b.className=voiceOn?'on':'sec';}"
+                  "function toggleVoice(){}"
                   "async function toggleFlash(){flashOn=!flashOn;await fetch('/flash?on='+(flashOn?1:0));}"
                   "async function scanWifi(){const m=document.getElementById('wfMsg');m.innerText='Đang quét Wi-Fi...';"
                   "try{const r=await fetch('/wifi/scan');const arr=await r.json();const sel=document.getElementById('wfList');"
@@ -788,6 +839,7 @@ static void handleCapture() {
   }
   cacheLatestJpeg(fb->buf, fb->len);
   webServer.sendHeader("Access-Control-Allow-Origin", "*");
+  webServer.sendHeader("Cache-Control", "no-store, no-cache, must-revalidate");
   webServer.send_P(200, "image/jpeg", reinterpret_cast<const char *>(fb->buf), fb->len);
   esp_camera_fb_return(fb);
 }
@@ -801,6 +853,7 @@ static void handleLastJpeg() {
     portEXIT_CRITICAL(&g_jpgMux);
     if (len > 0) {
       webServer.sendHeader("Access-Control-Allow-Origin", "*");
+      webServer.sendHeader("Cache-Control", "no-store, no-cache, must-revalidate");
       webServer.send_P(200, "image/jpeg", reinterpret_cast<const char *>(g_workJpgBuf), len);
       return;
     }
@@ -1009,6 +1062,7 @@ static void handleTextCommand(const String &cmd) {
   } else if (cmd == "MONEY:0") {
     g_moneyMode = false;
   } else if (cmd == "MONEY:SCAN" || cmd == "MONEY" || cmd == "SCAN") {
+    g_lastMoneyHttpMs = millis();
     detectMoneyOnChip(true);
   } else if (cmd == "PING") {
     RobotUart.println("$VIS_PONG");

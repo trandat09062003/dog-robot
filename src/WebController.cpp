@@ -65,8 +65,6 @@ static const char INDEX_HTML[] PROGMEM = R"rawliteral(
   <div class="top">
     <h1>Robot Dog Dẫn Đường (ESP32 + LU9685)</h1>
     <div class="top-act">
-      <button class="sec" onclick="readFullStatus()" aria-label="Đọc to trạng thái hiện tại của robot">🔊 ĐỌC TRẠNG THÁI</button>
-      <button id="btnVoice" class="ok" onclick="toggleVoice()" aria-label="Bật hoặc tắt giọng nói hỗ trợ người khiếm thị">GIỌNG NÓI: BẬT</button>
       <button class="stop" onclick="cmd('stop','Đã dừng đứng yên')" aria-label="Dừng khẩn cấp robot đứng yên">■ DỪNG (SPACE)</button>
       <button class="warn" onclick="cmd('off','Đã tắt nguồn PWM servo')" aria-label="Ngắt PWM toàn bộ 12 servo">OFF PWM</button>
     </div>
@@ -75,7 +73,6 @@ static const char INDEX_HTML[] PROGMEM = R"rawliteral(
     <button id="btnModeAuto" class="sec" onclick="cmd('mode_auto','Đã bật chế độ tự động dẫn đường')" aria-label="Chế độ tự động: robot tự bước đi và tự tránh vật cản">🤖 CHẾ ĐỘ TỰ ĐỘNG (A)</button>
     <button id="btnModeManual" class="ok active-mode" onclick="cmd('mode_manual','Đã chuyển sang chế độ điều khiển thủ công')" aria-label="Chế độ thủ công: điều khiển bằng nút bấm hoặc tay cầm">🕹️ CHẾ ĐỘ THỦ CÔNG (M)</button>
   </div>
-  <div id="status" class="badge" role="status" aria-live="polite">Đang kết nối...</div>
   <div id="msg" class="hint" role="status" aria-live="polite">Phím tắt: Space = Dừng, Mũi tên = Đi/Quay, A = Tự động, M = Thủ công, 1–6 = Đổi Tab.</div>
 
   <div class="tabs" role="tablist" aria-label="Các màn hình điều khiển và kiểm tra 3 mạch ESP32">
@@ -323,44 +320,88 @@ static const char INDEX_HTML[] PROGMEM = R"rawliteral(
     </div>
   </div>
 
-  <!-- TAB 5: ESP32 TAY CAM (SMART HANDLE) -->
+  <!-- TAB 5: ESP32 TAY CAM (TOI UU NGUOI MU) -->
   <div id="pane5" class="pane">
     <div class="legs">
       <div class="card">
-        <h3>Kết nối ESP-NOW &amp; Joystick (34 / 35 / 32)</h3>
-        <div class="stat-grid">
-          <div class="stat-box"><div class="stat-k">Sóng ESP-NOW Tay cầm</div><div id="nowVal" class="stat-v">--</div></div>
-          <div class="stat-box"><div class="stat-k">Chế độ &amp; Pin Tay cầm</div><div id="hModeVal" class="stat-v">--</div></div>
-          <div class="stat-box"><div class="stat-k">Tọa độ Joystick (X / Y)</div><div id="joyVal" class="stat-v">X: 0 | Y: 0</div></div>
-          <div class="stat-box"><div class="stat-k">Tốc độ &amp; Nút trục (SW 32)</div><div id="joySwVal" class="stat-v">100% | Nhả</div></div>
+        <h3>🎙️ GIỮ MIC ĐỂ NÓI &amp; NHẬN DIỆN KÝ TỰ</h3>
+        <button id="sttStartBtn" class="b-go"
+                style="width:100%;min-height:82px;font-size:1.3rem;font-weight:800;margin-bottom:10px;border:2px solid #facc15"
+                onpointerdown="holdMicStart(event)" onpointerup="holdMicEnd(event)" onpointercancel="holdMicEnd(event)"
+                aria-label="Giữ nút để nói lệnh Tiếng Việt điều khiển robot">🎙️ GIỮ ĐỂ NÓI (HOẶC GIỮ NÚT ĐEN 13)</button>
+        <div id="sttTextBox" class="money-res"
+             style="margin-top:0;margin-bottom:10px;text-align:center;font-size:1.38rem;font-weight:800;padding:14px;border-color:#38bdf8;color:#f8fafc;min-height:58px"
+             role="status" aria-live="polite">Giữ nút và nói: đi tới, rẽ trái, ngồi, đứng, dừng...</div>
+        <div class="stat-grid" style="margin-bottom:10px">
+          <div class="stat-box"><div class="stat-k">Trạng thái Mic</div><div id="sttStatus" class="stat-v">Sẵn sàng</div></div>
+          <div class="stat-box"><div class="stat-k">Lệnh 12 Servo</div><div id="sttServoCmd" class="stat-v">--</div></div>
         </div>
-        <div class="row">
-          <div class="lbl"><span>Trục X (Trái -100 ↔ +100 Phải)</span><b id="joyXLbl">0</b></div>
-          <div class="meter"><div id="joyXBar" class="fill" style="width:50%;background:#38bdf8"></div></div>
+        <div class="stat-box" style="margin-bottom:10px">
+          <div class="lbl" style="font-size:1rem"><span>🎤 Micro Tay cầm (<b id="hIpLbl">Chờ IP</b>)</span><b id="hMicState" style="color:#38bdf8">--</b></div>
+          <div id="hMicVal" class="stat-v" style="font-size:1.15rem">RMS: 0/100</div>
+          <div class="meter" style="height:18px;border:1px solid #475569"><div id="hMicBar" class="fill" style="background:#38bdf8"></div></div>
+          <canvas id="hMicWave" height="68" style="width:100%;height:68px;display:block;margin-top:8px;background:#020617;border:1px solid #334155;border-radius:6px"></canvas>
+          <div id="hWavStat" class="stat-k" style="margin-top:6px">Nhả Nút Đen (13) để nghe lại mic tay cầm</div>
+          <audio id="handleWavEl" controls style="width:100%;margin-top:6px;height:38px"></audio>
         </div>
-        <div class="row">
-          <div class="lbl"><span>Trục Y (Lùi -100 ↔ +100 Tiến)</span><b id="joyYLbl">0</b></div>
-          <div class="meter"><div id="joyYBar" class="fill" style="width:50%;background:#22c55e"></div></div>
+        <label style="display:flex;gap:8px;align-items:center;font-size:.95rem;margin-bottom:8px">
+          <input type="checkbox" id="sttAutoServo" checked> Tự chạy 12 Servo khi nói đúng lệnh
+        </label>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <input id="sttManualInp" type="text" placeholder="Thử gõ: đi tới / rẽ trái / ngồi" aria-label="Nhập câu thử lệnh servo" style="flex:1;min-width:180px;background:#0f172a;color:#f8fafc;border:1px solid #475569;border-radius:8px;padding:10px;font-size:1rem">
+          <button class="b-ctrl" style="flex:0 0 auto;min-height:46px;font-size:1rem" onclick="testManualVoiceCmd()">CHẠY</button>
+        </div>
+        <div id="sttHist" class="stat-k" style="margin-top:8px">Lịch sử: --</div>
+      </div>
+
+      <div class="card">
+        <h3>5 NÚT TAY CẦM &amp; QUÉT TIỀN (CAM)</h3>
+        <div class="grid" style="margin-bottom:10px">
+          <div id="btnAInd" class="btn-ind" style="border-color:#64748b;font-size:1rem;padding:12px">Đen (13)<br>Giữ Mic</div>
+          <div id="btnBInd" class="btn-ind" style="border-color:#eab308;font-size:1rem;padding:12px">Vàng (14)<br>Đổi Mode</div>
+          <div id="btnCInd" class="btn-ind" style="border-color:#e2e8f0;cursor:pointer;font-size:1rem;padding:12px" onclick="scanMoneyCamChip()" aria-label="Quét tiền bằng camera">Trắng (16)<br>Quét tiền</div>
+          <div id="btnDInd" class="btn-ind" style="border-color:#22c55e;font-size:1rem;padding:12px">Xanh (17)<br>Đứng</div>
+          <div id="btnSosInd" class="btn-ind" style="border-color:#a855f7;font-size:1rem;padding:12px">Tím (33)<br>SOS</div>
+        </div>
+        <div id="handleMoneyRes" class="money-res" style="margin-top:0;margin-bottom:10px;font-size:1.25rem;padding:12px">Chờ quét tiền (Nút Trắng 16)</div>
+        <button class="b-go" style="width:100%;min-height:60px;font-size:1.15rem;font-weight:800;margin-bottom:8px" onclick="scanMoneyCamChip()">💵 QUÉT TIỀN &amp; CHỤP CAM MỚI</button>
+        <div style="background:#0f172a;border:1px solid #334155;border-radius:8px;padding:6px">
+          <div class="lbl" style="margin-bottom:4px"><span id="hCamIpTxt" class="stat-k">CAM: --</span><button class="b-ctrl" style="padding:4px 10px" onclick="camSnap()">Chụp ảnh</button></div>
+          <img id="handleCamImg" alt="Ảnh CAM quét tiền" style="width:100%;max-height:200px;object-fit:contain;border-radius:6px;background:#020617;display:block">
         </div>
       </div>
 
       <div class="card">
-        <h3>Test 5 Nút Bấm &amp; Micro INMP441 trên Tay cầm</h3>
-        <div class="grid" style="margin-bottom:8px">
-          <div id="btnAInd" class="btn-ind" style="border-color:#64748b">Nút A (13) · Đen<br>AI / Mic</div>
-          <div id="btnBInd" class="btn-ind" style="border-color:#eab308">Nút B (14) · Vàng<br>Đổi Mode</div>
-          <div id="btnCInd" class="btn-ind" style="border-color:#e2e8f0">Nút C (16) · Trắng<br>Quét tiền</div>
-          <div id="btnDInd" class="btn-ind" style="border-color:#22c55e">Nút D (17) · Xanh lá<br>Pin / Link</div>
-          <div id="btnSosInd" class="btn-ind" style="border-color:#a855f7">Nút SOS (33) · Tím<br>Khẩn cấp</div>
+        <h3>12 SERVO THỰC &amp; JOYSTICK</h3>
+        <div class="stat-grid" style="margin-bottom:10px">
+          <div class="stat-box"><div class="stat-k">Link Tay cầm</div><div id="nowVal" class="stat-v">--</div></div>
+          <div class="stat-box"><div class="stat-k">12 Servo (LU9685)</div><div id="hServoLu" class="stat-v">--</div></div>
+          <div class="stat-box"><div class="stat-k">Chế độ Servo</div><div id="hServoMode" class="stat-v">--</div></div>
+          <div class="stat-box"><div class="stat-k">Pin &amp; Mode Tay cầm</div><div id="hModeVal" class="stat-v">--</div></div>
         </div>
-        <div class="stat-k" style="margin-bottom:8px;padding:6px 8px;background:#0f172a;border:1px solid #334155;border-radius:6px">
-          Ghi chú màu nút Tay cầm: <b>Đen = 13</b> · <b>Vàng = 14</b> · <b>Trắng = 16</b> · <b>Xanh lá cây = 17</b> · <b>Tím = SOS (33)</b>
+        <div class="stat-grid" style="margin-bottom:8px">
+          <div class="stat-box"><div class="stat-k">Joystick (X / Y)</div><div id="joyVal" class="stat-v">X: 0 | Y: 0</div></div>
+          <div class="stat-box"><div class="stat-k">Tốc độ &amp; Nút SW</div><div id="joySwVal" class="stat-v">100% | Nhả</div></div>
         </div>
-        <div class="stat-box">
-          <div class="lbl"><span class="stat-k">Micro INMP441 (SCK=18, WS=19, SD=23)</span><b id="hMicState">--</b></div>
-          <div id="hMicVal" class="stat-v">RMS: 0</div>
-          <div class="meter"><div id="hMicBar" class="fill" style="background:#38bdf8"></div></div>
+        <div class="row">
+          <div class="lbl"><span>Trục X (Trái ↔ Phải)</span><b id="joyXLbl">0</b></div>
+          <div class="meter"><div id="joyXBar" class="fill" style="width:50%;background:#38bdf8"></div></div>
         </div>
+        <div class="row">
+          <div class="lbl"><span>Trục Y (Lùi ↔ Tiến)</span><b id="joyYLbl">0</b></div>
+          <div class="meter"><div id="joyYBar" class="fill" style="width:50%;background:#22c55e"></div></div>
+        </div>
+        <div class="btns" style="margin-top:8px">
+          <button class="b-go" style="min-height:54px;font-size:1.05rem" onclick="cmd('stand','Đứng')">Đứng</button>
+          <button class="b-ctrl" style="min-height:54px;font-size:1.05rem" onclick="cmd('walk','Đi tới')">Đi tới</button>
+          <button class="b-ctrl" style="min-height:54px;font-size:1.05rem" onclick="cmd('back','Đi lùi')">Lùi</button>
+          <button class="b-ctrl" style="min-height:54px;font-size:1.05rem" onclick="cmd('left','Rẽ trái')">Trái</button>
+          <button class="b-ctrl" style="min-height:54px;font-size:1.05rem" onclick="cmd('right','Rẽ phải')">Phải</button>
+          <button class="b-ctrl" style="min-height:54px;font-size:1.05rem" onclick="cmd('sit','Ngồi')">Ngồi</button>
+          <button class="b-stop" style="min-height:54px;font-size:1.05rem" onclick="cmd('stop','Dừng')">Dừng</button>
+          <button class="warn" style="min-height:54px;font-size:1.05rem" onclick="cmd('off','Tắt PWM')">Tắt PWM</button>
+        </div>
+        <div id="hServoLegs" class="stat-k" style="margin-top:8px">Góc 4 chân: --</div>
       </div>
     </div>
   </div>
@@ -389,6 +430,9 @@ let g_voiceOn = localStorage.getItem('voiceOn') !== '0';
 let g_lastSnap = null;
 let g_lastAlertAt = 0;
 let g_prevBtnA = false;
+let g_lastAiSeq = -1;
+let g_lastMoneySeq = -1;
+let g_handleIp = '';
 
 function showTab(n){
   curTab = n;
@@ -399,7 +443,6 @@ function showTab(n){
     t.setAttribute('aria-selected', i===n ? 'true' : 'false');
     document.getElementById('pane'+i).className = (i===n) ? 'pane active' : 'pane';
   }
-  speakVN('Mở tab ' + (tabLabels[n] || ''));
   clearInterval(refreshTimer);
   refresh();
   refreshTimer = setInterval(refresh, n>=3 ? 350 : 1500);
@@ -407,28 +450,8 @@ function showTab(n){
     camSnap();
   }
 }
-function toggleVoice(){
-  g_voiceOn = !g_voiceOn;
-  localStorage.setItem('voiceOn', g_voiceOn ? '1' : '0');
-  const b = document.getElementById('btnVoice');
-  b.innerText = g_voiceOn ? 'GIỌNG NÓI: BẬT' : 'GIỌNG NÓI: TẮT';
-  b.className = g_voiceOn ? 'ok' : 'sec';
-  if(g_voiceOn) speakVN('Đã bật giọng nói hỗ trợ', true);
-}
-function readFullStatus(){
-  if(!g_lastSnap){ speakVN('Chưa có dữ liệu từ rô bốt', true); return; }
-  const j = g_lastSnap;
-  const modeTxt = (j.auto && j.auto.on) ? 'Chế độ tự động' : 'Chế độ thủ công';
-  const mMap = {POSE:'đang đứng yên', WALK_FWD:'đang đi tới', WALK_BACK:'đang đi lùi', CRAWL_FWD:'đang bước chậm', TURN_LEFT:'đang rẽ trái', TURN_RIGHT:'đang rẽ phải', STRAFE_LEFT:'đang đi ngang trái', STRAFE_RIGHT:'đang đi ngang phải', OFF:'đang tắt động cơ'};
-  const poseTxt = mMap[j.mode] || 'đang sẵn sàng';
-  const dl = j.uss ? Math.round(j.uss.l) : 999, dr = j.uss ? Math.round(j.uss.r) : 999;
-  const ussS = `Siêu âm trái ${dl<350?dl+' xăng ti mét':'thông'}, phải ${dr<350?dr+' xăng ti mét':'thông'}.`;
-  const radS = (j.safety && j.safety.radar)
-    ? (`Ra đa phát hiện có người${j.safety.radarCm?' cách '+j.safety.radarCm+' xăng ti mét':''}.`)
-    : 'Không có người phía trước.';
-  const batS = j.safety ? `Pin rô bốt ${j.safety.bat} phần trăm.` : '';
-  speakVN(`${modeTxt}. Trạng thái ${poseTxt}. ${ussS} ${radS} ${batS}`, true);
-}
+function toggleVoice(){}
+function readFullStatus(){}
 
 function setMsg(text){
   if(text) document.getElementById('msg').innerText = text;
@@ -571,25 +594,27 @@ async function refresh(){
       bAuto.className = isAuto ? 'ok active-mode' : 'sec';
       bMan.className = !isAuto ? 'ok active-mode' : 'sec';
     }
-    const vb = document.getElementById('btnVoice');
-    if(vb){ vb.innerText = g_voiceOn ? 'GIỌNG NÓI: BẬT' : 'GIỌNG NÓI: TẮT'; vb.className = g_voiceOn ? 'ok' : 'sec'; }
-    if(g_voiceOn && Date.now() - g_lastAlertAt > 10000){
-      if(j.safety && j.safety.drop){ g_lastAlertAt=Date.now(); speakVN('Cảnh báo hụt chân! Đã dừng khẩn cấp!'); }
-      else if(j.mode && j.mode !== 'POSE' && j.mode !== 'OFF' && j.uss && (j.uss.l < 35 || j.uss.r < 35)){
-        g_lastAlertAt=Date.now();
-        speakVN(`Vật cản gần ${j.uss.l<j.uss.r?'bên trái':'bên phải'} ${Math.round(Math.min(j.uss.l,j.uss.r))} xăng ti mét`);
-      } else if(j.safety && j.safety.radar && j.espnow && j.espnow.opMode===1){
-        g_lastAlertAt=Date.now(); speakVN('Phát hiện có người lại gần');
-      }
-    }
     const imuTxt = (j.imu && j.imu.ok)
       ? (j.imu.fresh ? `MPU6050: R ${j.imu.roll.toFixed(1)}° P ${j.imu.pitch.toFixed(1)}°` : 'MPU6050: STALE/ERR')
       : 'MPU6050: OFF';
     const ussTxt = j.uss
       ? `USS: L ${j.uss.l<350?Math.round(j.uss.l)+'cm':'--'} R ${j.uss.r<350?Math.round(j.uss.r)+'cm':'--'}`
       : 'USS: --';
-    document.getElementById('status').innerText =
-      `LU9685: ${j.lu9685} | ${imuTxt} | ${ussTxt} | Mode: ${j.mode} | PWM: ${j.enabled?'ON':'OFF'}`;
+    const stEl = document.getElementById('status');
+    if(stEl) stEl.innerText = `LU9685: ${j.lu9685} | ${imuTxt} | ${ussTxt} | Mode: ${j.mode} | PWM: ${j.enabled?'ON':'OFF'}`;
+    const hsl = document.getElementById('hServoLu'), hsm = document.getElementById('hServoMode'), hsle = document.getElementById('hServoLegs');
+    if(hsl) hsl.innerText = `${j.lu9685} | PWM: ${j.enabled?'BẬT (ĐANG CHẠY)':'TẮT'}`;
+    if(hsm){
+      const jx = j.espnow ? (j.espnow.joyX||0) : 0, jy = j.espnow ? (j.espnow.joyY||0) : 0;
+      let jDir = 'Đứng yên';
+      if(jy > 30) jDir = 'Tay cầm: TIẾN'; else if(jy < -30) jDir = 'Tay cầm: LÙI';
+      else if(jx < -35) jDir = 'Tay cầm: RẼ TRÁI'; else if(jx > 35) jDir = 'Tay cầm: RẼ PHẢI';
+      hsm.innerText = `${j.mode} | ${jDir}`;
+    }
+    if(hsle && j.servos && j.servos.length >= 12){
+      const sv = j.servos;
+      hsle.innerText = `Góc 12 Servo thực -> FL:[${sv[0].angle},${sv[1].angle},${sv[2].angle}] | FR:[${sv[3].angle},${sv[4].angle},${sv[5].angle}] | RL:[${sv[6].angle},${sv[7].angle},${sv[8].angle}] | RR:[${sv[9].angle},${sv[10].angle},${sv[11].angle}]`;
+    }
     if(j.gps && j.mic && j.vision && j.safety){
       const gpsTxt = j.gps.fix ? `GPS:${j.gps.lat.toFixed(5)},${j.gps.lon.toFixed(5)}(${j.gps.sats}s)` : (j.gps.rx ? `GPS:NOFIX(${j.gps.sats}s)` : 'GPS:OFF');
       const micTxt = j.mic.ok ? `MIC:${Math.round(j.mic.rms)}${j.mic.voice?'*':''}` : 'MIC:TAY CẦM';
@@ -673,6 +698,27 @@ async function refresh(){
     if(j.mail){
       document.getElementById('mailState').innerText = `${j.mail.status} (Đã gửi: ${j.mail.count})`;
     }
+    if(j.money){
+      if(g_lastMoneySeq < 0){ g_lastMoneySeq = j.money.seq; }
+      else if(j.money.seq > g_lastMoneySeq){
+        g_lastMoneySeq = j.money.seq;
+        const dm = j.money.denom;
+        const hBox = document.getElementById('handleMoneyRes');
+        const mOut = document.getElementById('moneyOut');
+        const ip = getCamIp();
+        if(ip && ip !== '0.0.0.0'){ setCamPreviewSrc(`http://${ip}/last.jpg?t=${Date.now()}`); }
+        if(dm && dm !== 'none'){
+          const lbl = `${Number(dm).toLocaleString('vi-VN')} VNĐ`;
+          if(hBox){ hBox.style.borderColor='#22c55e'; hBox.style.color='#34d399'; hBox.innerText='Kết quả quét (Nút Trắng 16): ' + lbl; }
+          if(mOut){ mOut.style.borderColor='#22c55e'; mOut.style.color='#34d399'; mOut.innerText=lbl; }
+          speakVN(`Tờ ${Number(dm).toLocaleString('vi-VN')} đồng`, true);
+        } else {
+          if(hBox){ hBox.style.borderColor='#f59e0b'; hBox.style.color='#fbbf24'; hBox.innerText='Chưa xác định mệnh giá'; }
+          if(mOut){ mOut.style.borderColor='#f59e0b'; mOut.style.color='#fbbf24'; mOut.innerText='Chưa xác định mệnh giá'; }
+          speakVN('Chưa xác định mệnh giá', true);
+        }
+      }
+    }
     if(j.espnow){
       document.getElementById('nowVal').innerText = j.espnow.failsafe ? 'MẤT SÓNG >2.5s!' : (j.espnow.alive ? `KẾT NỐI TỐT (${j.espnow.ageMs}ms)` : (j.espnow.paired ? 'CHỜ TÍN HIỆU' : 'CHƯA GHÉP'));
       const modeName = (j.espnow.opMode === 1) ? 'ĐỨNG GÁC' : 'DẪN ĐƯỜNG';
@@ -686,17 +732,27 @@ async function refresh(){
       document.getElementById('joyYBar').style.width = Math.max(0, Math.min(100, (jy + 100) / 2)) + '%';
       const curBtnA = !!(fl & 4);
       document.getElementById('btnAInd').className = curBtnA ? 'btn-ind on' : 'btn-ind';
-      if(curBtnA && !g_prevBtnA){ speakVN('Đã bấm nút A D13', true); }
+      if(j.espnow.ip && j.espnow.ip !== '0.0.0.0'){
+        g_handleIp = j.espnow.ip;
+        const ipEl = document.getElementById('hIpLbl');
+        if(ipEl) ipEl.innerText = g_handleIp;
+      }
+      if(curBtnA && !g_prevBtnA){ onPhysicalBtnAHoldStart(); }
+      else if(!curBtnA && g_prevBtnA){ onPhysicalBtnARelease(); }
       g_prevBtnA = curBtnA;
+      const curAiSeq = j.espnow.aiSeq || 0;
+      if(g_lastAiSeq < 0){ g_lastAiSeq = curAiSeq; }
+      else if(curAiSeq > g_lastAiSeq){ g_lastAiSeq = curAiSeq; }
       document.getElementById('btnBInd').className = (fl & 32) ? 'btn-ind on' : 'btn-ind';
       document.getElementById('btnCInd').className = (fl & 8) ? 'btn-ind on' : 'btn-ind';
       document.getElementById('btnDInd').className = (fl & 16) ? 'btn-ind on' : 'btn-ind';
       document.getElementById('btnSosInd').className = (fl & 1) ? 'btn-ind sos' : 'btn-ind';
       const mr = j.espnow.micRms || 0;
-      document.getElementById('hMicState').innerText = j.espnow.alive ? (mr > 8 ? 'ĐANG NÓI!' : 'HOẠT ĐỘNG') : 'CHỜ TAY CẦM';
+      g_lastMicRms = mr;
+      document.getElementById('hMicState').innerText = j.espnow.alive ? (mr > 22 ? 'ĐANG NÓI!' : 'HOẠT ĐỘNG') : 'CHỜ TAY CẦM';
       document.getElementById('hMicVal').innerText = `RMS: ${mr}/100`;
       document.getElementById('hMicBar').style.width = Math.min(100, mr) + '%';
-      document.getElementById('hMicBar').style.background = mr > 8 ? '#22c55e' : '#38bdf8';
+      document.getElementById('hMicBar').style.background = mr > 22 ? '#22c55e' : '#38bdf8';
     }
     if(j.gps){
       document.getElementById('gpsState').innerText = j.gps.fix ? 'ĐÃ BẮT VỆ TINH' : (j.gps.rx ? 'ĐANG NHẬN NMEA' : 'KHÔNG CÓ DỮ LIỆU');
@@ -710,89 +766,276 @@ async function refresh(){
       document.getElementById('camState').innerText = j.vision.ok ? `ONLINE (${j.vision.ip})` : 'OFFLINE (Chờ UART1 / Wi-Fi)';
       document.getElementById('camVis').innerText = j.vision.ok ? `H${j.vision.hazard} · ${j.vision.label} (${j.vision.action||'GO'})` : '--';
       const ipEl = document.getElementById('camIpInp');
+      const hcTxt = document.getElementById('hCamIpTxt');
+      if(hcTxt) hcTxt.innerText = j.vision.ok ? ('CAM: ' + j.vision.ip) : 'CAM: Chờ kết nối';
       if(j.vision.ok && j.vision.ip && j.vision.ip!=='0.0.0.0' && j.vision.ip!=='AP' && document.activeElement!==ipEl && !ipEl.dataset.edited){
         const changed = (ipEl.value !== j.vision.ip);
         ipEl.value = j.vision.ip;
-        if(changed && curTab === 4){ camSnap(); }
+        if(changed && (curTab === 4 || curTab === 5)){ camSnap(); }
       }
     }
-  }catch(e){}
+  }catch(e){ console.error('refresh err:', e); }
 }
 
-let g_vnVoiceWarned = false;
-let g_ttsAudio = null;
-function speakVN(txt, force=false){
-  if(!txt || (!g_voiceOn && !force)) return;
-  const now = Date.now();
-  if(!force && txt===lastSpoken && now-lastSpokenAt<3000) return;
-  lastSpoken = txt; lastSpokenAt = now;
-  try{
-    const voices = ('speechSynthesis' in window) ? (window.speechSynthesis.getVoices() || []) : [];
-    const vnVoice = voices.find(v => (v.lang && v.lang.toLowerCase().startsWith('vi')) || /viet|hoaimy|namminh/i.test(v.name || ''));
-    if(vnVoice && 'speechSynthesis' in window){
-      window.speechSynthesis.cancel();
-      const u = new SpeechSynthesisUtterance(txt);
-      u.voice = vnVoice; u.lang = 'vi-VN'; u.rate = 1.05;
-      window.speechSynthesis.speak(u);
-      return;
-    }
-    if(voices.length > 0 && !vnVoice && !g_vnVoiceWarned){
-      g_vnVoiceWarned = true;
-      setMsg('Chrome thiếu giọng VI cục bộ — đang phát âm thanh Tiếng Việt trực tuyến + qua loa robot.');
-    }
-    if(g_ttsAudio){ try{ g_ttsAudio.pause(); }catch(e){} }
-    g_ttsAudio = new Audio('https://translate.google.com/translate_tts?ie=UTF-8&tl=vi&client=tw-ob&q=' + encodeURIComponent(txt));
-    g_ttsAudio.play().catch(()=>{
-      if('speechSynthesis' in window){
-        window.speechSynthesis.cancel();
-        const u = new SpeechSynthesisUtterance(txt);
-        u.lang = 'vi-VN'; u.rate = 1.05;
-        window.speechSynthesis.speak(u);
-      }
-    });
-  }catch(e){}
-}
-if('speechSynthesis' in window && window.speechSynthesis.onvoiceschanged !== undefined){
-  window.speechSynthesis.onvoiceschanged = ()=>window.speechSynthesis.getVoices();
-}
+function speakVN(txt, force=false){}
 function getCamIp(){ return document.getElementById('camIpInp').value.trim(); }
+let g_sttRec = null;
+let g_sttListening = false;
+let g_sttLatestText = '';
+let g_sttHandledText = '';
+let g_sttHistArr = [];
+let g_wavPollTimer = null;
+let g_lastMicRms = 0;
+let g_waveHist = new Array(52).fill(2);
+setInterval(()=>{
+  const cvs = document.getElementById('hMicWave');
+  if(!cvs || curTab !== 5) return;
+  const w = cvs.clientWidth || 320, h = cvs.height || 68;
+  if(cvs.width !== w) cvs.width = w;
+  const jit = g_lastMicRms > 2 ? (Math.random() - 0.5) * Math.max(4, g_lastMicRms * 0.35) : 0;
+  const v = Math.max(2, Math.min(100, g_lastMicRms + jit));
+  g_waveHist.push(v);
+  if(g_waveHist.length > 52) g_waveHist.shift();
+  const ctx = cvs.getContext('2d');
+  ctx.clearRect(0, 0, w, h);
+  ctx.strokeStyle = 'rgba(56,189,248,0.22)';
+  ctx.beginPath(); ctx.moveTo(0, h/2); ctx.lineTo(w, h/2); ctx.stroke();
+  const bw = w / g_waveHist.length;
+  for(let i = 0; i < g_waveHist.length; ++i){
+    const amp = (g_waveHist[i] / 100) * (h * 0.46);
+    ctx.fillStyle = g_waveHist[i] > 22 ? '#22c55e' : '#38bdf8';
+    ctx.fillRect(i * bw + 1, h/2 - amp, Math.max(2, bw - 2), Math.max(2, amp * 2));
+  }
+}, 90);
+function setCamPreviewSrc(srcUrl){
+  const c1 = document.getElementById('camImg');
+  const c2 = document.getElementById('handleCamImg');
+  if(c1) c1.src = srcUrl;
+  if(c2) c2.src = srcUrl;
+}
+function pollHandleWavNow(retries=6){
+  const st = document.getElementById('hWavStat');
+  if(!g_handleIp || g_handleIp === '0.0.0.0') return;
+  if(g_wavPollTimer) clearTimeout(g_wavPollTimer);
+  g_wavPollTimer = setTimeout(async ()=>{
+    try{
+      const r = await fetch(`http://${g_handleIp}/status`, {mode:'cors'});
+      const d = await r.json();
+      if(d.ready && !d.recording){
+        const p = document.getElementById('handleWavEl');
+        if(p){ p.src = `http://${g_handleIp}/audio.wav?t=${Date.now()}`; p.load(); }
+        if(st) st.innerText = `Đã thu ${(d.samples/16000).toFixed(2)}s (#${d.recSeq}) — Bấm Play`;
+      }else if(retries > 0){
+        pollHandleWavNow(retries - 1);
+      }
+    }catch(e){ console.error('refresh err:', e); }
+  }, 150);
+}
+function holdMicStart(ev){
+  if(ev && ev.preventDefault) ev.preventDefault();
+  if(g_handleIp && g_handleIp !== '0.0.0.0'){
+    fetch(`http://${g_handleIp}/rec`, {mode:'cors'}).catch(()=>{});
+    const hw = document.getElementById('hWavStat');
+    if(hw) hw.innerText = '🔴 Đang thu Mic Tay cầm...';
+  }
+  startVoiceSTT();
+}
+function holdMicEnd(ev){
+  if(ev && ev.preventDefault) ev.preventDefault();
+  if(g_handleIp && g_handleIp !== '0.0.0.0'){
+    fetch(`http://${g_handleIp}/rec_stop`, {mode:'cors'}).then(()=>pollHandleWavNow(5)).catch(()=>{});
+  }
+  stopVoiceSTT();
+}
+function onPhysicalBtnAHoldStart(){
+  const hw = document.getElementById('hWavStat');
+  if(hw) hw.innerText = '🔴 Đang giữ Nút Đen (13) — Hãy nói...';
+  startVoiceSTT();
+}
+function onPhysicalBtnARelease(){
+  stopVoiceSTT();
+  pollHandleWavNow(6);
+}
+function mapVoiceToServo(rawText){
+  const raw = (rawText || '').toLowerCase().trim();
+  const t = raw.normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/đ/g,'d');
+  if(!raw) return null;
+  if(raw.includes('dừng') || t.includes('dung lai') || t.includes('dung yen') || t.includes('stop') || t.includes('ngung') || t.includes('thoi')){
+    return {type:'cmd', c:'stop', label:'STOP (Dừng di chuyển)', tts:'Đã dừng'};
+  }
+  if(t.includes('tat servo') || t.includes('tat dong co') || t.includes('ngat servo') || t.includes('ngat dien')){
+    return {type:'cmd', c:'off', label:'OFF (Ngắt PWM 12 servo)', tts:'Đã tắt servo'};
+  }
+  if(t.includes('bat servo') || t.includes('bat dong co') || t.includes('khoi dong') || t.includes('mo servo')){
+    return {type:'cmd', c:'stand', label:'STAND (Bật & Đứng dậy)', tts:'Đã bật servo'};
+  }
+  if(t.includes('ngang trai') || t.includes('sang trai')) return {type:'cmd', c:'sleft', label:'STRAFE_LEFT (Đi ngang trái)', tts:'Đi ngang trái'};
+  if(t.includes('ngang phai') || t.includes('sang phai')) return {type:'cmd', c:'sright', label:'STRAFE_RIGHT (Đi ngang phải)', tts:'Đi ngang phải'};
+  if(t.includes('re trai') || t.includes('quay trai') || t === 'trai') return {type:'cmd', c:'left', label:'TURN_LEFT (Rẽ trái)', tts:'Rẽ trái'};
+  if(t.includes('re phai') || t.includes('quay phai') || t === 'phai') return {type:'cmd', c:'right', label:'TURN_RIGHT (Rẽ phải)', tts:'Rẽ phải'};
+  if(t.includes('di cham') || t.includes('bo toi') || t === 'bo') return {type:'cmd', c:'crawl', label:'CRAWL_FWD (Đi chậm 3 chân)', tts:'Đi chậm'};
+  if(t.includes('di toi') || t.includes('di thang') || t.includes('tien') || t.includes('buoc toi') || t.includes('walk')) return {type:'cmd', c:'walk', label:'WALK_FWD (Đi tới)', tts:'Đi tới'};
+  if(t.includes('di lui') || t.includes('lui') || t.includes('back')) return {type:'cmd', c:'back', label:'WALK_BACK (Đi lùi)', tts:'Đi lùi'};
+  if(t.includes('ngoi') || t.includes('sit')) return {type:'cmd', c:'sit', label:'POSE_SIT (Tư thế ngồi)', tts:'Ngồi xuống'};
+  if(t.includes('nam') || t.includes('lie')) return {type:'cmd', c:'lie', label:'POSE_LIE (Tư thế nằm)', tts:'Nằm xuống'};
+  if(raw.includes('đứng') || t.includes('dung day') || t.includes('stand')) return {type:'cmd', c:'stand', label:'POSE_STAND (Tư thế đứng)', tts:'Đứng lên'};
+  if(t.includes('chao') || t.includes('vay') || t.includes('wave')) return {type:'cmd', c:'wave', label:'POSE_WAVE (Giơ chân chào)', tts:'Chào bạn'};
+  if(t.includes('ve giua') || t.includes('home')) return {type:'cmd', c:'home', label:'HOME (12 servo về 90 độ)', tts:'Về góc giữa'};
+  if(t.includes('tu dong') || t.includes('dan duong')) return {type:'cmd', c:'mode_auto', label:'GUIDE_AUTO (Chế độ tự động)', tts:'Chế độ tự động'};
+  if(t.includes('thu cong') || t.includes('dung gac')) return {type:'cmd', c:'mode_manual', label:'MANUAL (Chế độ thủ công)', tts:'Chế độ thủ công'};
+  if(t.includes('quet tien') || t.includes('menh gia') || t.includes('doc tien')) return {type:'money', c:'money', label:'SCAN_MONEY (Quét mệnh giá tiền)', tts:'Đang quét tiền'};
+  return null;
+}
+function handleRecognizedSentence(rawText, isFinal){
+  const box = document.getElementById('sttTextBox');
+  const cmdEl = document.getElementById('sttServoCmd');
+  if(!box || !cmdEl) return;
+  g_sttLatestText = rawText;
+  box.style.borderColor = isFinal ? '#22c55e' : '#38bdf8';
+  box.style.color = '#f8fafc';
+  box.innerText = (isFinal ? '"' + rawText + '"' : 'Đang nghe: "' + rawText + '"');
+  if(!isFinal) return;
+  g_sttHandledText = rawText;
+  const act = mapVoiceToServo(rawText);
+  const autoRun = document.getElementById('sttAutoServo')?.checked;
+  g_sttHistArr.unshift(`[${new Date().toLocaleTimeString()}] "${rawText}" -> ${act ? act.label : 'Không khớp'}`);
+  if(g_sttHistArr.length > 4) g_sttHistArr.pop();
+  const hEl = document.getElementById('sttHist');
+  if(hEl) hEl.innerHTML = g_sttHistArr.join('<br>');
+  if(!act){
+    cmdEl.innerText = 'Chưa khớp từ khóa';
+    return;
+  }
+  if(autoRun){
+    cmdEl.innerText = act.label + ' [ĐÃ CHẠY]';
+    if(act.type === 'money') scanMoneyCamChip();
+    else cmd(act.c);
+  } else {
+    cmdEl.innerText = act.label;
+  }
+}
+function testManualVoiceCmd(){
+  const inp = document.getElementById('sttManualInp');
+  if(!inp) return;
+  const txt = inp.value.trim();
+  if(!txt) return;
+  handleRecognizedSentence(txt, true);
+}
+function startVoiceSTT(){
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const st = document.getElementById('sttStatus');
+  if(!SR){
+    if(st) st.innerText = 'Hãy mở bằng Chrome/Edge';
+    return;
+  }
+  if(g_sttListening && g_sttRec){ return; }
+  g_sttLatestText = '';
+  g_sttHandledText = '';
+  try{
+    g_sttRec = new SR();
+    g_sttRec.lang = 'vi-VN';
+    g_sttRec.continuous = true;
+    g_sttRec.interimResults = true;
+    g_sttRec.onstart = ()=>{
+      g_sttListening = true;
+      if(st) st.innerText = '🔴 ĐANG NGHE...';
+      const b = document.getElementById('sttStartBtn');
+      if(b){ b.innerText = '🔴 ĐANG NGHE — NHẢ RA ĐỂ XỬ LÝ'; b.className='b-stop'; }
+    };
+    g_sttRec.onresult = (ev)=>{
+      let txt = '';
+      let isFin = false;
+      for(let i = 0; i < ev.results.length; ++i){
+        txt += ev.results[i][0].transcript + ' ';
+        if(ev.results[i].isFinal) isFin = true;
+      }
+      txt = txt.trim();
+      if(txt) handleRecognizedSentence(txt, isFin);
+    };
+    g_sttRec.onerror = (ev)=>{
+      g_sttListening = false;
+      const b = document.getElementById('sttStartBtn');
+      if(b){ b.innerText = '🎙️ GIỮ ĐỂ NÓI (HOẶC GIỮ NÚT ĐEN 13)'; b.className='b-go'; }
+      const box = document.getElementById('sttTextBox');
+      if(ev.error === 'not-allowed' || ev.error === 'service-not-allowed'){
+        if(st) st.innerText = 'CHẶN MIC';
+        if(box){ box.style.borderColor='#ef4444'; box.style.color='#fca5a5'; box.innerText='Bấm giữ nút 🎙️ trên màn hình 1 lần để cấp quyền Mic Chrome'; }
+      } else if(ev.error !== 'aborted' && ev.error !== 'no-speech'){
+        if(st) st.innerText = 'Lỗi: ' + ev.error;
+      }
+    };
+    g_sttRec.onend = ()=>{
+      g_sttListening = false;
+      const b = document.getElementById('sttStartBtn');
+      if(b){ b.innerText = '🎙️ GIỮ ĐỂ NÓI (HOẶC GIỮ NÚT ĐEN 13)'; b.className='b-go'; }
+      if(g_sttLatestText && g_sttLatestText !== g_sttHandledText){
+        handleRecognizedSentence(g_sttLatestText, true);
+      }
+      if(st && st.innerText.includes('ĐANG NGHE')) st.innerText = 'Xong';
+    };
+    g_sttRec.start();
+  }catch(e){
+    g_sttListening = false;
+    if(st) st.innerText = 'Lỗi STT: ' + e.message;
+  }
+}
+function stopVoiceSTT(){
+  g_sttListening = false;
+  try{ if(g_sttRec) g_sttRec.stop(); }catch(e){}
+  const st = document.getElementById('sttStatus');
+  const b = document.getElementById('sttStartBtn');
+  if(st) st.innerText = 'Đang xử lý...';
+  if(b){ b.innerText = '🎙️ GIỮ ĐỂ NÓI (HOẶC GIỮ NÚT ĐEN 13)'; b.className='b-go'; }
+}
+function toggleVoiceSTT(){
+  if(g_sttListening) stopVoiceSTT();
+  else startVoiceSTT();
+}
 if(location.hostname === '192.168.4.1'){ document.getElementById('camIpInp').value = '192.168.4.2'; }
 function camSnap(){
   const ip = getCamIp();
   if(!ip) return;
-  document.getElementById('camImg').src = `http://${ip}/capture?t=${Date.now()}`;
+  setCamPreviewSrc(`http://${ip}/capture?t=${Date.now()}`);
 }
 async function fetchCamBlob(){
   const ip = getCamIp();
-  const r = await fetch(`http://${ip}/capture?t=${Date.now()}`, {mode:'cors'});
+  const r = await fetch(`http://${ip}/capture?t=${Date.now()}`, {mode:'cors', cache:'no-store'});
   if(!r.ok) throw new Error('Không lấy được ảnh từ ESP32-CAM ('+ip+')');
   return await r.blob();
 }
 async function scanMoneyCamChip(){
   const out = document.getElementById('moneyOut');
   const sub = document.getElementById('moneySub');
+  const hBox = document.getElementById('handleMoneyRes');
   const ip = getCamIp();
-  if(!ip){ out.innerText='Chưa có IP ESP32-CAM!'; return; }
+  if(!ip){
+    if(out) out.innerText='Chưa có IP ESP32-CAM!';
+    if(hBox) hBox.innerText='Chưa có IP ESP32-CAM!';
+    return;
+  }
   try{
-    out.innerText = 'Đang chụp ảnh & xử lý AI trên ESP32-CAM...';
-    const resp = await fetch(`http://${ip}/money`, {mode:'cors'});
+    if(out) out.innerText = 'Đang chụp ảnh & xử lý AI trên ESP32-CAM...';
+    if(hBox){ hBox.style.borderColor='#38bdf8'; hBox.style.color='#e2e8f0'; hBox.innerText = 'Đang chụp ảnh & quét tiền...'; }
+    const resp = await fetch(`http://${ip}/money?t=${Date.now()}`, {mode:'cors', cache:'no-store'});
     if(!resp.ok) throw new Error('HTTP '+resp.status);
     const d = await resp.json();
-    document.getElementById('camImg').src = `http://${ip}/last.jpg?t=${Date.now()}`;
+    setCamPreviewSrc(`http://${ip}/last.jpg?t=${Date.now()}`);
     if(d.ok){
-      out.style.borderColor='#22c55e'; out.style.color='#34d399';
-      out.innerText = `${Number(d.denom).toLocaleString('vi-VN')} VNĐ (${Math.round((d.confidence||0)*100)}%)`;
-      sub.innerText = `Tờ ${d.tts_vi} · Nguồn: ${d.source} (EI:${d.ei_label||'--'}@${Math.round((d.ei_conf||0)*100)}%) · ${d.infer_ms} ms`;
+      const lbl = `${Number(d.denom).toLocaleString('vi-VN')} VNĐ (${Math.round((d.confidence||0)*100)}%)`;
+      if(out){ out.style.borderColor='#22c55e'; out.style.color='#34d399'; out.innerText = lbl; }
+      if(sub){ sub.innerText = `Tờ ${d.tts_vi} · Nguồn: ${d.source} (EI:${d.ei_label||'--'}@${Math.round((d.ei_conf||0)*100)}%) · ${d.infer_ms} ms`; }
+      if(hBox){ hBox.style.borderColor='#22c55e'; hBox.style.color='#34d399'; hBox.innerText = 'Kết quả quét: ' + lbl; }
       speakVN(`Tờ ${d.tts_vi}`, true);
     }else{
-      out.style.borderColor='#f59e0b'; out.style.color='#fbbf24';
-      out.innerText = d.tts_vi || 'Chưa nhận diện được tờ tiền';
-      sub.innerText = `On-Chip (${d.infer_ms} ms) — Giữ tiền phẳng, đủ sáng hoặc bật Flash`;
+      if(out){ out.style.borderColor='#f59e0b'; out.style.color='#fbbf24'; out.innerText = 'Chưa xác định mệnh giá'; }
+      if(sub){ sub.innerText = `On-Chip (${d.infer_ms} ms) — Giữ tiền phẳng, đủ sáng hoặc bật Flash`; }
+      if(hBox){ hBox.style.borderColor='#f59e0b'; hBox.style.color='#fbbf24'; hBox.innerText = 'Chưa xác định mệnh giá'; }
+      speakVN('Chưa xác định mệnh giá', true);
     }
   }catch(e){
-    out.style.borderColor='#ef4444'; out.style.color='#f87171';
-    out.innerText = 'Không gọi được /money trên ESP32-CAM';
-    sub.innerText = e.message;
+    if(out){ out.style.borderColor='#ef4444'; out.style.color='#f87171'; out.innerText = 'Chưa xác định mệnh giá'; sub.innerText = e.message; }
+    if(hBox){ hBox.style.borderColor='#ef4444'; hBox.style.color='#f87171'; hBox.innerText = 'Chưa xác định mệnh giá (Lỗi kết nối CAM)'; }
+    speakVN('Chưa xác định mệnh giá', true);
   }
 }
 async function scanMoneyServer(){
@@ -803,7 +1046,7 @@ async function scanMoneyServer(){
   try{
     out.innerText = 'Đang chụp & gửi YOLO Server...';
     const blob = await fetchCamBlob();
-    document.getElementById('camImg').src = URL.createObjectURL(blob);
+    setCamPreviewSrc(URL.createObjectURL(blob));
     const resp = await fetch(`${srv}/api/money/detect`, {method:'POST', body:blob});
     const d = await resp.json();
     if(d.detected){
@@ -841,7 +1084,7 @@ async function scanMoneyOffline(){
     const blob = await fetchCamBlob();
     const url = URL.createObjectURL(blob);
     const imgEl = document.getElementById('camImg');
-    imgEl.src = url;
+    setCamPreviewSrc(url);
     await new Promise((res,rej)=>{ imgEl.onload=res; imgEl.onerror=rej; });
     const cvs = document.getElementById('camCvs');
     const w=160, h=120; cvs.width=w; cvs.height=h;
@@ -1063,7 +1306,7 @@ void WebController::handleStatus() {
             ",\"dfpFiles\":" + String(_telem->dfpFiles) +
             ",\"bat\":" + String(_telem->batPct) +
             ",\"volts\":" + String(_telem->batVolts, 2) + "},";
-    json += "\"espnow\":{\"paired\":" + String(_telem->espNowPaired ? "true" : "false") +
+            json += "\"espnow\":{\"paired\":" + String(_telem->espNowPaired ? "true" : "false") +
             ",\"alive\":" + String(_telem->espNowAlive ? "true" : "false") +
             ",\"failsafe\":" + String(_telem->failsafe ? "true" : "false") +
             ",\"hbat\":" + String(_telem->handleBatPct) +
@@ -1073,6 +1316,8 @@ void WebController::handleStatus() {
             ",\"speed\":" + String(_telem->handleSpeed) +
             ",\"flags\":" + String(_telem->handleFlags) +
             ",\"micRms\":" + String(_telem->handleMicRms) +
+            ",\"aiSeq\":" + String(_telem->handleAiSeq) +
+            ",\"ip\":\"" + _telem->handleIp + "\"" +
             ",\"ageMs\":" + String(_telem->handleAgeMs) + "},";
   }
   if (_email) {
@@ -1081,6 +1326,10 @@ void WebController::handleStatus() {
     json += "\"mail\":{\"count\":" + String(_email->getSentCount()) +
             ",\"sending\":" + String(_email->isSending() ? "true" : "false") +
             ",\"status\":\"" + ms + "\"},";
+  }
+  if (_telem) {
+    json += "\"money\":{\"seq\":" + String(_telem->moneySeq) +
+            ",\"denom\":\"" + _telem->moneyDenom + "\"},";
   }
   json += "\"servos\":[";
   for (uint8_t i = 0; i < NUM_SERVOS; ++i) {

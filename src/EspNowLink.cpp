@@ -72,11 +72,15 @@ void EspNowLink::update(const RobotToHandlePacket &txPkt) {
   uint32_t now = millis();
   if (_paired && (now - _lastRxMs > 2500)) {
     _failsafe = true;
+    if (now - _lastRxMs > 4500) {
+      // Allow immediate clean re-pair if the Handle rebooted or changed channel
+      _paired = false;
+    }
   }
 
   if (now - _lastTxMs >= 60) {
     _lastTxMs = now;
-    const uint8_t *target = _paired ? _peerMac : BROADCAST_MAC;
+    const uint8_t *target = (_paired && !_failsafe) ? _peerMac : BROADCAST_MAC;
     esp_now_send(target, reinterpret_cast<const uint8_t *>(&txPkt), sizeof(txPkt));
   }
 }

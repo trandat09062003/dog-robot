@@ -232,13 +232,13 @@ void SafetySystem::setVoiceVolume(uint8_t vol0to30) {
 }
 
 uint32_t SafetySystem::getTrackDurationMs(uint16_t track) {
-  static const uint16_t DUR_MS[19] = {
+  static const uint16_t DUR_MS[20] = {
       3624, 6048, 5016, 5400, 4584, // 0001..0005
       2808, 2040, 3048, 2976, 3192, // 0006..0010
       1560, 1608, 1560, 1584, 1872, // 0011..0015 (1k..20k)
-      1848, 1944, 1992, 1992        // 0016..0019 (50k..500k)
+      1848, 1944, 1992, 1992, 1968  // 0016..0020 (50k..500k + Chua xac dinh)
   };
-  if (track >= 1 && track <= 19) {
+  if (track >= 1 && track <= 20) {
     return DUR_MS[track - 1];
   }
   return 4000;

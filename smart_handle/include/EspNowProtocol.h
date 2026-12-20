@@ -44,6 +44,7 @@ struct HandleToRobotPacket {
   uint8_t flags;        // HandleFlags bitmask
   uint8_t handleBatPct; // 0..100% pin Tay cam
   uint8_t micRms;       // 0..100 muc am thanh Mic INMP441 tren Tay cam
+  uint8_t handleIp[4];  // Dia chi IP Wi-Fi cua Tay cam (0.0.0.0 neu chua co)
 };
 
 struct RobotToHandlePacket {

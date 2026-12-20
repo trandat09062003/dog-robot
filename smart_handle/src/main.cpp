@@ -1,6 +1,7 @@
 #include <Arduino.h>
 #include <ArduinoJson.h>
 #include <HTTPClient.h>
+#include <WebServer.h>
 #include <WiFi.h>
 #include <Wire.h>
 #include <driver/i2s.h>
@@ -103,6 +104,113 @@ static int32_t g_micMaxRaw = 0;
 static size_t g_micNonZero = 0;
 static bool g_micVoice = false;
 static uint32_t g_lastMicPollMs = 0;
+
+static constexpr uint32_t WAV_SAMPLE_RATE = 16000;
+static constexpr size_t WAV_MAX_SAMPLES = 48000; // Up to 3.0s Hold-to-Talk @ 16kHz 16-bit mono
+static uint8_t *g_wavBuf = nullptr;
+static bool g_recActive = false;
+static bool g_recReady = false;
+static size_t g_recCount = 0;
+static uint32_t g_recSeq = 0;
+static float g_dcOffset = 0.0f;
+static WebServer g_web(80);
+static bool g_webStarted = false;
+
+static void writeLe32(uint8_t *p, uint32_t v) {
+  p[0] = v & 0xFF; p[1] = (v >> 8) & 0xFF; p[2] = (v >> 16) & 0xFF; p[3] = (v >> 24) & 0xFF;
+}
+static void writeLe16(uint8_t *p, uint16_t v) {
+  p[0] = v & 0xFF; p[1] = (v >> 8) & 0xFF;
+}
+
+static void finalizeWavHeader(size_t sampleCount) {
+  if (!g_wavBuf) return;
+  uint32_t dataBytes = static_cast<uint32_t>(sampleCount * sizeof(int16_t));
+  memcpy(g_wavBuf + 0, "RIFF", 4);
+  writeLe32(g_wavBuf + 4, 36 + dataBytes);
+  memcpy(g_wavBuf + 8, "WAVEfmt ", 8);
+  writeLe32(g_wavBuf + 16, 16);
+  writeLe16(g_wavBuf + 20, 1); // PCM
+  writeLe16(g_wavBuf + 22, 1); // Mono
+  writeLe32(g_wavBuf + 24, WAV_SAMPLE_RATE);
+  writeLe32(g_wavBuf + 28, WAV_SAMPLE_RATE * 2);
+  writeLe16(g_wavBuf + 32, 2);
+  writeLe16(g_wavBuf + 34, 16);
+  memcpy(g_wavBuf + 36, "data", 4);
+  writeLe32(g_wavBuf + 40, dataBytes);
+}
+
+static void startWavRecord() {
+  if (!g_micReady) return;
+  if (!g_wavBuf) {
+    g_wavBuf = static_cast<uint8_t *>(malloc(44 + WAV_MAX_SAMPLES * sizeof(int16_t)));
+  }
+  if (!g_wavBuf) return;
+  g_recCount = 0;
+  g_recActive = true;
+  g_recReady = false;
+  Serial.println(F("[MIC WAV] Hold start -> recording INMP441..."));
+}
+
+static void stopWavRecord() {
+  if (!g_recActive) return;
+  g_recActive = false;
+  finalizeWavHeader(g_recCount);
+  g_recReady = (g_recCount > 800);
+  g_recSeq++;
+  Serial.printf("[MIC WAV] Released -> ready=%d samples=%u (%.2fs) seq=%lu\n",
+                g_recReady ? 1 : 0, static_cast<unsigned>(g_recCount),
+                static_cast<float>(g_recCount) / 16000.0f,
+                static_cast<unsigned long>(g_recSeq));
+}
+
+static void setupHandleWeb() {
+  if (g_webStarted) return;
+  g_web.on("/status", HTTP_GET, []() {
+    String json = "{";
+    json += "\"ok\":true,";
+    json += "\"ip\":\"" + WiFi.localIP().toString() + "\",";
+    json += "\"recording\":" + String(g_recActive ? "true" : "false") + ",";
+    json += "\"ready\":" + String(g_recReady ? "true" : "false") + ",";
+    json += "\"recSeq\":" + String(g_recSeq) + ",";
+    json += "\"samples\":" + String(g_recCount) + ",";
+    json += "\"sampleRate\":" + String(WAV_SAMPLE_RATE) + ",";
+    json += "\"rms\":" + String(g_micRms, 1) + ",";
+    json += "\"peak\":" + String(g_micPeak, 1);
+    json += "}";
+    g_web.sendHeader("Access-Control-Allow-Origin", "*");
+    g_web.sendHeader("Cache-Control", "no-store");
+    g_web.send(200, "application/json", json);
+  });
+  g_web.on("/rec", HTTP_GET, []() {
+    startWavRecord();
+    g_web.sendHeader("Access-Control-Allow-Origin", "*");
+    g_web.sendHeader("Cache-Control", "no-store");
+    g_web.send(200, "application/json", "{\"ok\":true,\"recording\":true}");
+  });
+  g_web.on("/rec_stop", HTTP_GET, []() {
+    stopWavRecord();
+    String json = "{\"ok\":true,\"ready\":" + String(g_recReady ? "true" : "false") +
+                  ",\"samples\":" + String(g_recCount) +
+                  ",\"recSeq\":" + String(g_recSeq) + "}";
+    g_web.sendHeader("Access-Control-Allow-Origin", "*");
+    g_web.sendHeader("Cache-Control", "no-store");
+    g_web.send(200, "application/json", json);
+  });
+  g_web.on("/audio.wav", HTTP_GET, []() {
+    g_web.sendHeader("Access-Control-Allow-Origin", "*");
+    g_web.sendHeader("Cache-Control", "no-store, no-cache, must-revalidate");
+    if (!g_recReady || !g_wavBuf || g_recCount == 0) {
+      g_web.send(404, "text/plain", "No recording yet");
+      return;
+    }
+    size_t totalBytes = 44 + g_recCount * sizeof(int16_t);
+    g_web.send_P(200, "audio/wav", reinterpret_cast<const char *>(g_wavBuf), totalBytes);
+  });
+  g_web.begin();
+  g_webStarted = true;
+  Serial.printf("[HTTP] Handle Audio Server -> http://%s/audio.wav\n", WiFi.localIP().toString().c_str());
+}
 
 // ============================================================================
 // I2S Audio Helpers (INMP441 on I2S_NUM_0, MAX98357A on I2S_NUM_1)
@@ -219,12 +327,32 @@ static void pollMic(bool blockingPrint = false) {
     sumSq += ac * ac;
   }
   float rms = sqrtf(static_cast<float>(sumSq / static_cast<double>(pairs)));
-  g_micRms = g_micRms * 0.5f + constrain(rms / 45.0f, 0.0f, 100.0f) * 0.5f;
-  g_micPeak = constrain(static_cast<float>(peak) / 90.0f, 0.0f, 100.0f);
+  float scaledRms = constrain(sqrtf(rms) * 3.8f, 0.0f, 100.0f);
+  g_micRms = g_micRms * 0.25f + scaledRms * 0.75f;
+  g_micPeak = constrain(sqrtf(static_cast<float>(peak)) * 3.2f, 0.0f, 100.0f);
   g_micMinRaw = useR ? minR : minL;
   g_micMaxRaw = useR ? maxR : maxL;
   g_micNonZero = useR ? nzR : nzL;
-  g_micVoice = (g_micRms > 8.0f);
+  g_micVoice = (g_micRms > 22.0f);
+
+  if (g_recActive && g_wavBuf) {
+    int16_t *pcm = reinterpret_cast<int16_t *>(g_wavBuf + 44);
+    for (size_t i = 0; i < pairs && g_recCount < WAV_MAX_SAMPLES; ++i) {
+      g_dcOffset = g_dcOffset * 0.995f + static_cast<float>(vals[i]) * 0.005f;
+      float ac = (static_cast<float>(vals[i]) - g_dcOffset) * 5.0f;
+      if (ac > 32767.0f) ac = 32767.0f;
+      if (ac < -32768.0f) ac = -32768.0f;
+      pcm[g_recCount++] = static_cast<int16_t>(ac);
+    }
+    if (g_recCount >= WAV_MAX_SAMPLES) {
+      finalizeWavHeader(g_recCount);
+      g_recActive = false;
+      g_recReady = true;
+      g_recSeq++;
+      Serial.printf("[MIC WAV] Ready seq=%lu (%u samples)\n",
+                    static_cast<unsigned long>(g_recSeq), static_cast<unsigned>(g_recCount));
+    }
+  }
 
   if (blockingPrint) {
     Serial.printf("[MIC] slot=%s | L_nz=%u/%u(%ld..%ld) R_nz=%u/%u(%ld..%ld) | rms=%.1f peak=%.1f\n",
@@ -448,6 +576,7 @@ void setup() {
     Serial.printf("[WiFi] Connected to %s! IP: %s (ch=%d)\n",
                   WiFi.SSID().c_str(), WiFi.localIP().toString().c_str(),
                   static_cast<int>(WiFi.channel()));
+    setupHandleWeb();
   } else {
     WiFi.disconnect(false);
     delay(100);
@@ -561,10 +690,12 @@ void loop() {
     lastAMs = now;
     prevA = curA;
     if (curA) {
-      playAmpTone(1046.0f, 100);
-      Serial.println(F("[BTN A - D13] ON -> Trigger AI/Voice ACK"));
+      playAmpTone(1046.0f, 80);
+      startWavRecord();
+      Serial.println(F("[BTN A - D13] HOLD -> Recording INMP441"));
     } else {
-      Serial.println(F("[BTN A - D13] OFF"));
+      stopWavRecord();
+      Serial.println(F("[BTN A - D13] RELEASE -> Stop Recording"));
     }
   }
   bool btnA = curA;
@@ -593,16 +724,18 @@ void loop() {
   }
   prevD = curD;
 
-  // Auto-hunt Robot Dog's active Wi-Fi/ESP-NOW channel if not paired (>6s after boot) or link lost >3.5s
+  // Auto-hunt Robot Dog's active Wi-Fi/ESP-NOW channel if not paired (>3s after boot) or link lost >3s
   static uint32_t lastHuntMs = 0;
   static uint8_t huntIdx = 0;
   static const uint8_t HUNT_CHS[] = {11, 1, 6, 2, 3, 4, 5, 7, 8, 9, 10, 12, 13};
-  bool needHunt = (!g_paired && now > 6000) || (g_failsafe && (now - g_lastRxMs > 3500));
-  if (needHunt && (now - lastHuntMs >= 450)) {
+  if (g_paired && g_failsafe && (now - g_lastRxMs > 4000)) {
+    g_paired = false;
+    Serial.println(F("[ESP-NOW] Failsafe >4s -> reset pair & re-hunt"));
+  }
+  bool needHunt = (WiFi.status() != WL_CONNECTED) &&
+                  ((!g_paired && now > 3000) || (g_failsafe && (now - g_lastRxMs > 3000)));
+  if (needHunt && (now - lastHuntMs >= 400)) {
     lastHuntMs = now;
-    if (WiFi.status() == WL_CONNECTED) {
-      WiFi.disconnect(false);
-    }
     uint8_t ch = HUNT_CHS[huntIdx % sizeof(HUNT_CHS)];
     huntIdx++;
     esp_wifi_set_channel(ch, WIFI_SECOND_CHAN_NONE);
@@ -620,6 +753,12 @@ void loop() {
     tx.opMode = g_opMode;
     tx.handleBatPct = g_handleBatPct;
     tx.micRms = static_cast<uint8_t>(constrain(static_cast<int>(g_micRms + 0.5f), 0, 100));
+    if (WiFi.status() == WL_CONNECTED) {
+      IPAddress ip = WiFi.localIP();
+      tx.handleIp[0] = ip[0]; tx.handleIp[1] = ip[1]; tx.handleIp[2] = ip[2]; tx.handleIp[3] = ip[3];
+    } else {
+      memset(tx.handleIp, 0, 4);
+    }
 
     uint8_t fl = HFLAG_NONE;
     if (g_sosActive) fl |= HFLAG_SOS;
@@ -630,13 +769,20 @@ void loop() {
     if (curD) fl |= HFLAG_STAT_REQ;
     tx.flags = fl;
 
-    const uint8_t *target = g_paired ? g_robotMac : BROADCAST_MAC;
+    const uint8_t *target = (g_paired && !g_failsafe) ? g_robotMac : BROADCAST_MAC;
     esp_now_send(target, reinterpret_cast<const uint8_t *>(&tx), sizeof(tx));
   }
 
   updateHapticsAndBuzzers();
   updateLcd();
-  if (now - g_lastMicPollMs >= 40) {
+  if (g_webStarted) {
+    g_web.handleClient();
+  }
+  if (g_recActive) {
+    for (int k = 0; k < 12 && g_recActive; ++k) {
+      pollMic(false);
+    }
+  } else if (now - g_lastMicPollMs >= 40) {
     g_lastMicPollMs = now;
     pollMic(false);
   }
