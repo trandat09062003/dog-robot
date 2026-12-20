@@ -463,7 +463,7 @@ void setup() {
   g_robotTelem.ussCm[1] = 999;
   Serial.printf("[INFO] Handle MAC=%s | Channel=%d\n",
                 WiFi.macAddress().c_str(), static_cast<int>(WiFi.channel()));
-  Serial.println(F("[CMD] Type: info | mic | tone"));
+  Serial.println(F("[CMD] Type: info | mic | tone | sos"));
 }
 
 static void handleSerialCmd(String cmd, int rawX, int rawY, int joyX, int joyY, bool joyClick,
@@ -471,10 +471,11 @@ static void handleSerialCmd(String cmd, int rawX, int rawY, int joyX, int joyY, 
   cmd.trim();
   cmd.toLowerCase();
   if (cmd == "info" || cmd == "status") {
-    Serial.printf("[HANDLE INFO] MAC=%s | Bat=%u%% | Paired=%s | Failsafe=%s | Mode=%s\n",
+    Serial.printf("[HANDLE INFO] MAC=%s | Bat=%u%% | Paired=%s | Failsafe=%s | Mode=%s | SOS=%s\n",
                   WiFi.macAddress().c_str(), g_handleBatPct,
                   g_paired ? "YES" : "NO", g_failsafe ? "YES" : "NO",
-                  (g_opMode == OP_GUARD_STAY) ? "GUARD_STAY" : "GUIDE_AUTO");
+                  (g_opMode == OP_GUARD_STAY) ? "GUARD_STAY" : "GUIDE_AUTO",
+                  g_sosActive ? "ON" : "OFF");
     Serial.printf("[JOY] raw=(%d,%d) mapped=(%d,%d) SW=%s | BTNs: A=%d B=%d C=%d D=%d SOS=%d\n",
                   rawX, rawY, joyX, joyY, joyClick ? "PRESSED" : "IDLE",
                   btnA ? 1 : 0, btnB ? 1 : 0, btnC ? 1 : 0, btnD ? 1 : 0, sosPressed ? 1 : 0);
@@ -490,6 +491,9 @@ static void handleSerialCmd(String cmd, int rawX, int rawY, int joyX, int joyY, 
   } else if (cmd == "tone") {
     playAmpTone(880.0f, 150);
     Serial.println(F("[AMP] Played 880Hz test tone"));
+  } else if (cmd == "sos") {
+    g_sosActive = !g_sosActive;
+    Serial.printf("[SOS] Manual toggle -> %s\n", g_sosActive ? "ON" : "OFF");
   }
 }
 
@@ -497,19 +501,26 @@ void loop() {
   uint32_t now = millis();
   g_handleBatPct = readHandleBatteryPct();
 
-  // Group 1: SOS Trigger (hold >= 3000 ms to activate; tap again to clear after release)
+  // Group 1: Dedicated SOS Button (GPIO 33 -> GND, press >= 80ms toggles SOS ON/OFF)
+  static bool sosLatchedInPress = false;
   bool sosPressed = (digitalRead(PIN_BTN_SOS) == LOW);
   if (sosPressed) {
     if (g_sosPressStartMs == 0) {
       g_sosPressStartMs = now;
-    } else if (!g_sosActive && (now - g_sosPressStartMs >= 3000)) {
-      g_sosActive = true;
-      Serial.println(F("[SOS] TRIGGERED (3s hold)!"));
-      playAmpTone(1400.0f, 300);
-      triggerServerHook("/api/sos");
+    } else if (!sosLatchedInPress && (now - g_sosPressStartMs >= 80)) {
+      sosLatchedInPress = true;
+      g_sosActive = !g_sosActive;
+      Serial.printf("[SOS] %s\n", g_sosActive ? "TRIGGERED!" : "CLEARED!");
+      if (g_sosActive) {
+        playAmpTone(1400.0f, 300);
+        triggerServerHook("/api/sos");
+      } else {
+        playAmpTone(600.0f, 120);
+      }
     }
   } else {
     g_sosPressStartMs = 0;
+    sosLatchedInPress = false;
   }
 
   // Group 2: Thumbstick Joystick (VRX, VRY, SW)
