@@ -2,14 +2,11 @@
 
 #include <Arduino.h>
 
-// Default I2C bus on ESP32 for LU9685 (Wire) + optional PCF8574 (0x20)
+// Default I2C bus on ESP32 for PCA9685 (Wire) + optional PCF8574 (0x20)
 static constexpr int PIN_I2C_SDA = 25;
 static constexpr int PIN_I2C_SCL = 26;
 static constexpr uint8_t PCF8574_ADDR = 0x20;
-
-// Legacy alias kept for LU9685Driver::beginUART fallback signature
-static constexpr int PIN_UART_RX = 16;
-static constexpr int PIN_UART_TX = 17;
+static constexpr uint8_t PCA9685_DEFAULT_ADDR = 0x40;
 
 // Hardware UART2: GPS NEO-6M V2 (GPS TX -> GPIO 16, GPS RX <- GPIO 17)
 static constexpr int PIN_GPS_RX = 16;
@@ -40,6 +37,10 @@ static constexpr int PIN_USS_L_TRIG = 32;
 static constexpr int PIN_USS_L_ECHO = 35;
 static constexpr int PIN_USS_R_TRIG = 33;
 static constexpr int PIN_USS_R_ECHO = 34;
+
+// Rear HY-SRF05 ultrasonic sensor (use 5V->3.3V divider on ECHO; leave OUT pin unconnected)
+static constexpr int PIN_USS_REAR_TRIG = 13;
+static constexpr int PIN_USS_REAR_ECHO = 5;
 
 // Optional extra HC-SR04 Echo pins (-1 because GPIO 4 is now DFPlayer TX->ESP RX)
 static constexpr int PIN_USS_SIDE_TRIG = -1;
@@ -75,7 +76,7 @@ enum JointIndex : uint8_t {
   JOINT_KNEE = 2      // Nối giữa / Đầu gối (knee pitch)
 };
 
-// Physical LU9685 channel map [leg][joint]
+// Physical PCA9685 channel map [leg][joint]
 static constexpr uint8_t LEG_CHANNELS[NUM_LEGS][JOINTS_PER_LEG] = {
     {0, 1, 2},  // FL: 0=vai, 1=ngang vai, 2=dau goi
     {3, 4, 5},  // FR: 3=vai, 4=ngang vai, 5=dau goi

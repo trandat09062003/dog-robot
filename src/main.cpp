@@ -8,7 +8,7 @@
 #include "EspNowLink.h"
 #include "EspNowProtocol.h"
 #include "GpsModule.h"
-#include "LU9685Driver.h"
+#include "PCA9685Driver.h"
 #include "MPU6050IMU.h"
 #include "MicModule.h"
 #include "Quadruped.h"
@@ -17,12 +17,12 @@
 #include "VisionBridge.h"
 #include "WebController.h"
 
-LU9685Driver lu9685(Wire);
+PCA9685Driver pca9685(Wire);
 MPU6050IMU imu;
 DualUltrasonic uss;
-Quadruped dog(lu9685);
+Quadruped dog(pca9685);
 AutoAvoid autoAvoid(dog, uss, imu);
-WebController web(dog, lu9685, imu, uss, autoAvoid);
+WebController web(dog, pca9685, imu, uss, autoAvoid);
 
 GpsModule gps;
 MicModule mic;
@@ -49,7 +49,7 @@ static int parseLegName(const String &name) {
 }
 
 static void printHelp() {
-  Serial.println(F("\n=== ROBOT DOG ESP32 + LU9685 COMMANDS ==="));
+  Serial.println(F("\n=== ROBOT DOG ESP32 + PCA9685 COMMANDS ==="));
   Serial.println(F("  home                 : Dua 12 servo ve goc giua 90 + trim"));
   Serial.println(F("  stand                : Tu the dung"));
   Serial.println(F("  sit                  : Tu the ngoi"));
@@ -95,16 +95,13 @@ static void scanI2CBus() {
       count++;
     }
   }
-  Serial.println(F("[I2C] Probing LU9685 pingI2C (7-bit 0x00..0x1F & 0x40..0x5F)..."));
-  for (uint8_t addr = 0x00; addr <= 0x1F; ++addr) {
-    if (LU9685Driver::pingI2C(addr, Wire)) {
-      Serial.printf("  -> LU9685 ping OK at 0x%02X\n", addr);
-      count++;
+  Serial.println(F("[I2C] Probing PCA9685 (7-bit 0x40..0x6F)..."));
+  for (uint8_t addr = 0x40; addr <= 0x6F; ++addr) {
+    if (addr == 0x68 || addr == 0x69) {
+      continue;
     }
-  }
-  for (uint8_t addr = 0x40; addr <= 0x5F; ++addr) {
-    if (LU9685Driver::pingI2C(addr, Wire)) {
-      Serial.printf("  -> LU9685 ping OK at 0x%02X\n", addr);
+    if (PCA9685Driver::pingI2C(addr, Wire)) {
+      Serial.printf("  -> PCA9685 ping OK at 0x%02X\n", addr);
       count++;
     }
   }
@@ -129,12 +126,14 @@ static void scanI2CBus() {
 
 static void printInfo() {
   Serial.println(F("\n--- SYSTEM INFO ---"));
-  if (lu9685.getTransport() == LU9685Driver::Transport::I2C) {
-    Serial.printf("LU9685: Connected via I2C (addr 0x%02X)\n", lu9685.getAddress());
-  } else if (lu9685.getTransport() == LU9685Driver::Transport::UART) {
-    Serial.println(F("LU9685: Connected via UART (9600 baud)"));
+  if (pca9685.isConnected()) {
+    Serial.printf("PCA9685: Connected via I2C (addr 0x%02X, %u Hz)\n",
+                  pca9685.getAddress(), pca9685.getFrequency());
+  } else if (pca9685.hasCommError()) {
+    Serial.printf("PCA9685: I2C COMM ERROR (addr 0x%02X, errs=%u)\n",
+                  pca9685.getAddress(), pca9685.getCommErrors());
   } else {
-    Serial.println(F("LU9685: NOT DETECTED on I2C (run 'scan')"));
+    Serial.println(F("PCA9685: NOT DETECTED on I2C (run 'scan')"));
   }
   Serial.printf("Mode: %s | PWM: %s | Balance: %s | OpMode: %s | L1=%.1fmm L2=%.1fmm\n",
                 dog.getModeName(), dog.isEnabled() ? "ON" : "OFF",
@@ -147,9 +146,10 @@ static void printInfo() {
   } else {
     Serial.printf("MPU6050: NOT DETECTED on Wire1 (SDA=%d, SCL=%d)\n", PIN_IMU_SDA, PIN_IMU_SCL);
   }
-  Serial.printf("USS (L:%d/%d R:%d/%d): L=%.1f cm | R=%.1f cm | AUTO=%s\n",
+  Serial.printf("USS (L:%d/%d R:%d/%d Rear:%d/%d): L=%.1f cm | R=%.1f cm | Rear=%.1f cm | AUTO=%s\n",
                 PIN_USS_L_TRIG, PIN_USS_L_ECHO, PIN_USS_R_TRIG, PIN_USS_R_ECHO,
-                uss.getLeftCm(), uss.getRightCm(), autoAvoid.getStateName());
+                PIN_USS_REAR_TRIG, PIN_USS_REAR_ECHO,
+                uss.getLeftCm(), uss.getRightCm(), uss.getRearCm(), autoAvoid.getStateName());
   Serial.printf("GPS (RX=%d, TX=%d): rx=%s | fix=%s | sats=%u | lat=%.6f lon=%.6f | NMEA=%lu\n",
                 PIN_GPS_RX, PIN_GPS_TX,
                 gps.isReceiving() ? "YES" : "NO",
@@ -336,7 +336,7 @@ static void handleSerialCommand(String line) {
     } else if (dog.setRawServo(static_cast<uint8_t>(ch), static_cast<uint8_t>(ang))) {
       Serial.printf("-> CH %d = %d deg\n", ch, ang);
     } else {
-      Serial.println(F("LU9685 write failed"));
+      Serial.println(F("PCA9685 write failed"));
     }
   } else if (cmd == "leg" && nTok >= 5) {
     int leg = parseLegName(tokens[1]);
@@ -405,8 +405,8 @@ static void handleSerialCommand(String line) {
     dog.setBalanceEnabled(en);
     Serial.printf("-> Self-balance = %s\n", en ? "ON" : "OFF");
   } else if (cmd == "uss") {
-    Serial.printf("USS: Left=%.1f cm | Right=%.1f cm | AUTO=%s\n",
-                  uss.getLeftCm(), uss.getRightCm(), autoAvoid.getStateName());
+    Serial.printf("USS: Left=%.1f cm | Right=%.1f cm | Rear=%.1f cm | AUTO=%s\n",
+                  uss.getLeftCm(), uss.getRightCm(), uss.getRearCm(), autoAvoid.getStateName());
   } else if (cmd == "auto") {
     bool en = (nTok >= 2) ? (tokens[1] == "on" || tokens[1] == "1") : !autoAvoid.isEnabled();
     if (en) {
@@ -462,6 +462,17 @@ static void handleSmartHandleCommand(const HandleToRobotPacket &cmd) {
   if (cmd.opMode != prevHandleOpMode) {
     g_opMode = cmd.opMode;
     prevHandleOpMode = cmd.opMode;
+    if (g_opMode == OP_GUARD_STAY) {
+      // Stop walking once when entering GUARD_STAY, without locking out future manual/auto commands
+      autoAvoid.setEnabled(false);
+      g_joystickDriving = false;
+      if (dog.isWalkingMode()) {
+        dog.setMode(RobotMode::POSE);
+      }
+      Serial.println(F("[HANDLE] Entered GUARD_STAY (Radar watch) — move joystick or Web to resume"));
+    } else {
+      Serial.println(F("[HANDLE] Switched to GUIDE_AUTO"));
+    }
   }
 
   // Emergency SOS from Handle trigger
@@ -484,14 +495,16 @@ static void handleSmartHandleCommand(const HandleToRobotPacket &cmd) {
   }
   prevSos = false;
 
-  // Mode B: Guard Stay mode -> stand still and watch Radar/PIR
+  // If user starts walking/AUTO from Web or moves Joystick, automatically leave GUARD_STAY
   if (g_opMode == OP_GUARD_STAY) {
-    autoAvoid.setEnabled(false);
-    g_joystickDriving = false;
-    if (dog.isWalkingMode()) {
-      dog.setMode(RobotMode::POSE);
+    bool joyMoved = (abs(cmd.joyY) > 30 || abs(cmd.joyX) > 35);
+    bool confirmClick = (cmd.flags & HFLAG_CONFIRM) != 0;
+    if (joyMoved || confirmClick || autoAvoid.isEnabled() || dog.isWalkingMode()) {
+      g_opMode = OP_GUIDE_AUTO;
+      Serial.println(F("[OP] Manual/Auto override -> exited GUARD_STAY"));
+    } else {
+      return;
     }
-    return;
   }
 
   // Speed scale from Joystick / Potentiometer (40%..150%) -> cycleMs (450..1400ms)
@@ -552,17 +565,14 @@ static void handleSmartHandleCommand(const HandleToRobotPacket &cmd) {
     autoAvoid.setEnabled(false);
     g_joystickDriving = false;
     dog.moveToStand();
-    dog.setBalanceEnabled(true);
-    safety.playVoiceTrack(1, 1200);
     Serial.println(F("[HANDLE BTN D] Stand + Enable 12 Servos"));
   }
   prevStatReq = curStatReq;
 
-  // Analog Joystick override -> automatically wake 12 servos (LU9685 PWM ON + Stand) before walking
+  // Analog Joystick override -> automatically wake 12 servos (PCA9685 PWM ON + Stand) before walking
   auto ensureServosActive = [&]() {
     if (!dog.isEnabled()) {
       dog.moveToStand();
-      dog.setBalanceEnabled(true);
     }
   };
   if (cmd.joyY > 30) {
@@ -595,16 +605,16 @@ void setup() {
   WRITE_PERI_REG(RTC_CNTL_BROWN_OUT_REG, 0); // Prevent false USB-only brownout when radar+WiFi active
   Serial.begin(115200);
 
-  bool luOk = lu9685.beginAutoI2C(PIN_I2C_SDA, PIN_I2C_SCL, 50);
+  bool pcaOk = pca9685.beginAutoI2C(PIN_I2C_SDA, PIN_I2C_SCL, 50);
   dog.begin();
 
   delay(200);
-  Serial.println(F("\nBooting Robot Dog ESP32 + LU9685..."));
-  if (luOk) {
-    Serial.printf("[OK] LU9685 I2C at 0x%02X (SDA=%d, SCL=%d)\n",
-                  lu9685.getAddress(), PIN_I2C_SDA, PIN_I2C_SCL);
+  Serial.println(F("\nBooting Robot Dog ESP32 + PCA9685..."));
+  if (pcaOk) {
+    Serial.printf("[OK] PCA9685 I2C at 0x%02X (SDA=%d, SCL=%d)\n",
+                  pca9685.getAddress(), PIN_I2C_SDA, PIN_I2C_SCL);
   } else {
-    Serial.printf("[WARN] LU9685 not detected on I2C (SDA=%d, SCL=%d)\n",
+    Serial.printf("[WARN] PCA9685 not detected on I2C (SDA=%d, SCL=%d)\n",
                   PIN_I2C_SDA, PIN_I2C_SCL);
   }
 
@@ -617,7 +627,8 @@ void setup() {
     Serial.println(F("[WARN] MPU6050 not detected"));
   }
 
-  uss.begin(PIN_USS_L_TRIG, PIN_USS_L_ECHO, PIN_USS_R_TRIG, PIN_USS_R_ECHO);
+  uss.begin(PIN_USS_L_TRIG, PIN_USS_L_ECHO, PIN_USS_R_TRIG, PIN_USS_R_ECHO,
+            PIN_USS_REAR_TRIG, PIN_USS_REAR_ECHO);
   gps.begin(Serial2, PIN_GPS_RX, PIN_GPS_TX, GPS_BAUD);
   Serial.printf("[OK] GPS NEO-6M UART2 initialized (RX=%d, TX=%d, %lu bps)\n",
                 PIN_GPS_RX, PIN_GPS_TX, static_cast<unsigned long>(GPS_BAUD));
@@ -652,13 +663,13 @@ void setup() {
     Serial.println(F("[WARN] ESP-NOW init failed"));
   }
 
-  // Always start in MANUAL mode (stand + IMU self-balance ON, AutoAvoid OFF)
+  // Always start in MANUAL mode (stand, IMU self-balance OFF, AutoAvoid OFF)
   autoAvoid.setEnabled(false);
   g_opMode = OP_GUIDE_AUTO;
-  if (luOk) {
+  if (pcaOk) {
     dog.moveToStand();
-    dog.setBalanceEnabled(true);
-    Serial.println(F("[MANUAL] Robot Dog ready in MANUAL mode (Balance ON)"));
+    dog.setBalanceEnabled(false);
+    Serial.println(F("[MANUAL] Robot Dog ready in MANUAL mode (Balance OFF)"));
   }
 
   printInfo();
@@ -760,9 +771,10 @@ void loop() {
     Serial.println(F("[SAFETY] DROP DETECTED -> EMERGENCY STOP!"));
   }
 
-  // Fuse Camera + 24GHz Radar + Ultrasonic into non-spamming obstacle audio when moving
+  // Fuse Camera + 24GHz Radar + Front/Rear Ultrasonic into non-spamming obstacle audio when moving
   float minUssCm = min(uss.getLeftCm(), uss.getRightCm());
   bool ussWarn = (minUssCm < 35.0f);
+  bool rearUssWarn = (dog.getMode() == RobotMode::WALK_BACK) && (uss.getRearCm() < 25.0f);
   bool camWarn = vision.isConnected() && (vision.getHazardLevel() >= 2);
   int8_t camDirHint = 0;
   if (vision.getDirCode() == 1) camDirHint = -1;
@@ -774,7 +786,7 @@ void loop() {
   static bool obsLatched = false;
   static uint32_t obsClearSinceMs = 0;
   static uint32_t lastObsAudioMs = 0;
-  bool anyObstacle = dog.isWalkingMode() && (radarBlock || ussWarn || camWarn);
+  bool anyObstacle = dog.isWalkingMode() && (radarBlock || ussWarn || rearUssWarn || camWarn);
   if (anyObstacle) {
     obsClearSinceMs = 0;
     if (!obsLatched || (millis() - lastObsAudioMs >= 10000)) {

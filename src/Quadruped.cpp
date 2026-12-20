@@ -4,7 +4,7 @@
 static constexpr uint32_t CONTROL_TICK_MS = 20; // 50 Hz update rate
 static constexpr char NVS_NAMESPACE[] = "dog_cal";
 
-Quadruped::Quadruped(LU9685Driver &driver)
+Quadruped::Quadruped(PCA9685Driver &driver)
     : _driver(driver),
       _enabled(false),
       _hasSitPose(false),

@@ -7,7 +7,7 @@ static const char INDEX_HTML[] PROGMEM = R"rawliteral(
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>ESP32 Robot Dog - LU9685</title>
+<title>ESP32 Robot Dog - PCA9685</title>
 <style>
   *{box-sizing:border-box}
   body{font-family:system-ui,-apple-system,sans-serif;background:#0f172a;color:#f1f5f9;margin:0;padding:10px;max-width:1100px;margin-inline:auto}
@@ -63,7 +63,7 @@ static const char INDEX_HTML[] PROGMEM = R"rawliteral(
 </head>
 <body>
   <div class="top">
-    <h1>Robot Dog Dẫn Đường (ESP32 + LU9685)</h1>
+    <h1>Robot Dog Dẫn Đường (ESP32 + PCA9685)</h1>
     <div class="top-act">
       <button class="stop" onclick="cmd('stop','Đã dừng đứng yên')" aria-label="Dừng khẩn cấp robot đứng yên">■ DỪNG (SPACE)</button>
       <button class="warn" onclick="cmd('off','Đã tắt nguồn PWM servo')" aria-label="Ngắt PWM toàn bộ 12 servo">OFF PWM</button>
@@ -208,7 +208,7 @@ static const char INDEX_HTML[] PROGMEM = R"rawliteral(
         <h3>Cảm biến &amp; Phần cứng trên ESP32 Chính</h3>
         <div class="stat-grid">
           <div class="stat-box">
-            <div class="stat-k">Mạch 12 Servo LU9685 (25/26)</div>
+            <div class="stat-k">Mạch 12 Servo PCA9685 (25/26)</div>
             <div id="luState" class="stat-v">--</div>
           </div>
           <div class="stat-box">
@@ -224,6 +224,11 @@ static const char INDEX_HTML[] PROGMEM = R"rawliteral(
             <div class="stat-k">Siêu âm Phải (33/34)</div>
             <div id="ussRVal" class="stat-v">-- cm</div>
             <div class="meter"><div id="ussRBar" class="fill"></div></div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-k">Siêu âm Sau HY-SRF05 (13/5)</div>
+            <div id="ussBVal" class="stat-v">-- cm</div>
+            <div class="meter"><div id="ussBBar" class="fill"></div></div>
           </div>
           <div class="stat-box">
             <div class="stat-k">Radar 24GHz (23) &amp; Chống rơi</div>
@@ -341,8 +346,24 @@ static const char INDEX_HTML[] PROGMEM = R"rawliteral(
           <div id="hMicVal" class="stat-v" style="font-size:1.15rem">RMS: 0/100</div>
           <div class="meter" style="height:18px;border:1px solid #475569"><div id="hMicBar" class="fill" style="background:#38bdf8"></div></div>
           <canvas id="hMicWave" height="68" style="width:100%;height:68px;display:block;margin-top:8px;background:#020617;border:1px solid #334155;border-radius:6px"></canvas>
-          <div id="hWavStat" class="stat-k" style="margin-top:6px">Nhả Nút Đen (13) để nghe lại mic tay cầm</div>
+          <div id="hWavStat" class="stat-k" style="margin-top:6px">Nhả Nút Đen (13) để nhận diện giọng nói &amp; chạy lệnh</div>
           <audio id="handleWavEl" controls style="width:100%;margin-top:6px;height:38px"></audio>
+          <div style="margin-top:8px;padding-top:8px;border-top:1px solid #334155">
+            <div class="stat-k" style="margin-bottom:4px">Nhận diện giọng nói Mic Tay cầm (INMP441):</div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px">
+              <select id="sttEngine" onchange="saveSttConfig()" style="flex:1;min-width:170px;background:#0f172a;color:#f8fafc;border:1px solid #475569;border-radius:8px;padding:7px;font-size:.88rem">
+                <option value="auto">Tự động (API Key / Server PC)</option>
+                <option value="server">Server Python PC (Miễn phí)</option>
+                <option value="gemini">Gemini API (gemini-2.5-flash)</option>
+                <option value="groq">Groq Whisper (whisper-large-v3-turbo)</option>
+                <option value="browser">Mic Trình duyệt (Chrome)</option>
+              </select>
+            </div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap">
+              <input id="sttServerInp" type="text" placeholder="Server STT PC: http://192.168.1.x:8000" onchange="saveSttConfig()" style="flex:1;min-width:160px;background:#0f172a;color:#f8fafc;border:1px solid #475569;border-radius:8px;padding:7px;font-size:.85rem">
+              <input id="sttApiKeyInp" type="password" placeholder="API Key (AIza... hoặc gsk_...)" onchange="saveSttConfig()" style="flex:1;min-width:160px;background:#0f172a;color:#f8fafc;border:1px solid #475569;border-radius:8px;padding:7px;font-size:.85rem">
+            </div>
+          </div>
         </div>
         <label style="display:flex;gap:8px;align-items:center;font-size:.95rem;margin-bottom:8px">
           <input type="checkbox" id="sttAutoServo" checked> Tự chạy 12 Servo khi nói đúng lệnh
@@ -375,7 +396,7 @@ static const char INDEX_HTML[] PROGMEM = R"rawliteral(
         <h3>12 SERVO THỰC &amp; JOYSTICK</h3>
         <div class="stat-grid" style="margin-bottom:10px">
           <div class="stat-box"><div class="stat-k">Link Tay cầm</div><div id="nowVal" class="stat-v">--</div></div>
-          <div class="stat-box"><div class="stat-k">12 Servo (LU9685)</div><div id="hServoLu" class="stat-v">--</div></div>
+          <div class="stat-box"><div class="stat-k">12 Servo (PCA9685)</div><div id="hServoLu" class="stat-v">--</div></div>
           <div class="stat-box"><div class="stat-k">Chế độ Servo</div><div id="hServoMode" class="stat-v">--</div></div>
           <div class="stat-box"><div class="stat-k">Pin &amp; Mode Tay cầm</div><div id="hModeVal" class="stat-v">--</div></div>
         </div>
@@ -601,9 +622,9 @@ async function refresh(){
       ? `USS: L ${j.uss.l<350?Math.round(j.uss.l)+'cm':'--'} R ${j.uss.r<350?Math.round(j.uss.r)+'cm':'--'}`
       : 'USS: --';
     const stEl = document.getElementById('status');
-    if(stEl) stEl.innerText = `LU9685: ${j.lu9685} | ${imuTxt} | ${ussTxt} | Mode: ${j.mode} | PWM: ${j.enabled?'ON':'OFF'}`;
+    if(stEl) stEl.innerText = `PCA9685: ${j.pca9685} | ${imuTxt} | ${ussTxt} | Mode: ${j.mode} | PWM: ${j.enabled?'ON':'OFF'}`;
     const hsl = document.getElementById('hServoLu'), hsm = document.getElementById('hServoMode'), hsle = document.getElementById('hServoLegs');
-    if(hsl) hsl.innerText = `${j.lu9685} | PWM: ${j.enabled?'BẬT (ĐANG CHẠY)':'TẮT'}`;
+    if(hsl) hsl.innerText = `${j.pca9685} | PWM: ${j.enabled?'BẬT (ĐANG CHẠY)':'TẮT'}`;
     if(hsm){
       const jx = j.espnow ? (j.espnow.joyX||0) : 0, jy = j.espnow ? (j.espnow.joyY||0) : 0;
       let jDir = 'Đứng yên';
@@ -674,17 +695,21 @@ async function refresh(){
       document.getElementById('d'+i).innerText = (s.dir>=0?'+1':'-1');
     });
     if(j.uss){
-      const dl = j.uss.l, dr = j.uss.r;
+      const dl = j.uss.l, dr = j.uss.r, db = (j.uss.b !== undefined ? j.uss.b : 999);
       document.getElementById('ussLVal').innerText = dl<350 ? dl.toFixed(1)+' cm' : 'Thông (>3.5m)';
       document.getElementById('ussRVal').innerText = dr<350 ? dr.toFixed(1)+' cm' : 'Thông (>3.5m)';
+      const bVal = document.getElementById('ussBVal'), bBar = document.getElementById('ussBBar');
+      if(bVal) bVal.innerText = db<350 ? db.toFixed(1)+' cm' : 'Thông (>3.5m)';
       const pl = dl<350 ? Math.max(5, Math.min(100, 100 - dl/2.0)) : 5;
       const pr = dr<350 ? Math.max(5, Math.min(100, 100 - dr/2.0)) : 5;
+      const pb = db<350 ? Math.max(5, Math.min(100, 100 - db/2.0)) : 5;
       const bl = document.getElementById('ussLBar'), br = document.getElementById('ussRBar');
       bl.style.width = pl+'%'; bl.style.background = dl<30 ? '#ef4444' : (dl<60 ? '#f59e0b' : '#22c55e');
       br.style.width = pr+'%'; br.style.background = dr<30 ? '#ef4444' : (dr<60 ? '#f59e0b' : '#22c55e');
+      if(bBar){ bBar.style.width = pb+'%'; bBar.style.background = db<25 ? '#ef4444' : (db<50 ? '#f59e0b' : '#22c55e'); }
     }
     if(j.imu){
-      document.getElementById('luState').innerText = `${j.lu9685} | PWM:${j.enabled?'ON':'OFF'}`;
+      document.getElementById('luState').innerText = `${j.pca9685} | PWM:${j.enabled?'ON':'OFF'}`;
       document.getElementById('imuVal').innerText = j.imu.ok ? `R ${j.imu.roll.toFixed(1)}° / P ${j.imu.pitch.toFixed(1)}°` : 'KHÔNG THẤY';
     }
     if(j.safety){
@@ -742,17 +767,17 @@ async function refresh(){
       g_prevBtnA = curBtnA;
       const curAiSeq = j.espnow.aiSeq || 0;
       if(g_lastAiSeq < 0){ g_lastAiSeq = curAiSeq; }
-      else if(curAiSeq > g_lastAiSeq){ g_lastAiSeq = curAiSeq; }
+      else if(curAiSeq > g_lastAiSeq){ g_lastAiSeq = curAiSeq; pollHandleWavNow(6); }
       document.getElementById('btnBInd').className = (fl & 32) ? 'btn-ind on' : 'btn-ind';
       document.getElementById('btnCInd').className = (fl & 8) ? 'btn-ind on' : 'btn-ind';
       document.getElementById('btnDInd').className = (fl & 16) ? 'btn-ind on' : 'btn-ind';
       document.getElementById('btnSosInd').className = (fl & 1) ? 'btn-ind sos' : 'btn-ind';
       const mr = j.espnow.micRms || 0;
       g_lastMicRms = mr;
-      document.getElementById('hMicState').innerText = j.espnow.alive ? (mr > 22 ? 'ĐANG NÓI!' : 'HOẠT ĐỘNG') : 'CHỜ TAY CẦM';
+      document.getElementById('hMicState').innerText = j.espnow.alive ? (mr > 0 ? '🔴 ĐANG THU...' : 'CHỜ GIỮ NÚT') : 'CHỜ TAY CẦM';
       document.getElementById('hMicVal').innerText = `RMS: ${mr}/100`;
       document.getElementById('hMicBar').style.width = Math.min(100, mr) + '%';
-      document.getElementById('hMicBar').style.background = mr > 22 ? '#22c55e' : '#38bdf8';
+      document.getElementById('hMicBar').style.background = mr > 0 ? '#22c55e' : '#334155';
     }
     if(j.gps){
       document.getElementById('gpsState').innerText = j.gps.fix ? 'ĐÃ BẮT VỆ TINH' : (j.gps.rx ? 'ĐANG NHẬN NMEA' : 'KHÔNG CÓ DỮ LIỆU');
@@ -785,6 +810,7 @@ let g_sttLatestText = '';
 let g_sttHandledText = '';
 let g_sttHistArr = [];
 let g_wavPollTimer = null;
+let g_lastTranscribedSeq = 0;
 let g_lastMicRms = 0;
 let g_waveHist = new Array(52).fill(2);
 setInterval(()=>{
@@ -792,8 +818,8 @@ setInterval(()=>{
   if(!cvs || curTab !== 5) return;
   const w = cvs.clientWidth || 320, h = cvs.height || 68;
   if(cvs.width !== w) cvs.width = w;
-  const jit = g_lastMicRms > 2 ? (Math.random() - 0.5) * Math.max(4, g_lastMicRms * 0.35) : 0;
-  const v = Math.max(2, Math.min(100, g_lastMicRms + jit));
+  const jit = g_lastMicRms > 0 ? (Math.random() - 0.5) * Math.max(4, g_lastMicRms * 0.35) : 0;
+  const v = g_lastMicRms > 0 ? Math.max(4, Math.min(100, g_lastMicRms + jit)) : 2;
   g_waveHist.push(v);
   if(g_waveHist.length > 52) g_waveHist.shift();
   const ctx = cvs.getContext('2d');
@@ -803,7 +829,7 @@ setInterval(()=>{
   const bw = w / g_waveHist.length;
   for(let i = 0; i < g_waveHist.length; ++i){
     const amp = (g_waveHist[i] / 100) * (h * 0.46);
-    ctx.fillStyle = g_waveHist[i] > 22 ? '#22c55e' : '#38bdf8';
+    ctx.fillStyle = g_waveHist[i] > 38 ? '#22c55e' : '#38bdf8';
     ctx.fillRect(i * bw + 1, h/2 - amp, Math.max(2, bw - 2), Math.max(2, amp * 2));
   }
 }, 90);
@@ -813,48 +839,198 @@ function setCamPreviewSrc(srcUrl){
   if(c1) c1.src = srcUrl;
   if(c2) c2.src = srcUrl;
 }
-function pollHandleWavNow(retries=6){
+function saveSttConfig(){
+  const eng = document.getElementById('sttEngine');
+  const srv = document.getElementById('sttServerInp');
+  const key = document.getElementById('sttApiKeyInp');
+  if(eng) localStorage.setItem('sttEngine', eng.value);
+  if(srv) localStorage.setItem('sttServer', srv.value.trim());
+  if(key) localStorage.setItem('sttApiKey', key.value.trim());
+}
+function loadSttConfig(){
+  const eng = document.getElementById('sttEngine');
+  const srv = document.getElementById('sttServerInp');
+  const key = document.getElementById('sttApiKeyInp');
+  if(eng) eng.value = localStorage.getItem('sttEngine') || 'auto';
+  if(srv) srv.value = localStorage.getItem('sttServer') || localStorage.getItem('srvUrl') || 'http://192.168.1.196:8000';
+  if(key) key.value = localStorage.getItem('sttApiKey') || '';
+}
+function blobToBase64(blob){
+  return new Promise((resolve, reject)=>{
+    const fr = new FileReader();
+    fr.onload = ()=>{
+      const res = String(fr.result || '');
+      const idx = res.indexOf(',');
+      resolve(idx >= 0 ? res.slice(idx + 1) : res);
+    };
+    fr.onerror = reject;
+    fr.readAsDataURL(blob);
+  });
+}
+async function transcribeHandleWav(blob, seq){
+  const st = document.getElementById('sttStatus');
+  const box = document.getElementById('sttTextBox');
+  const eng = (document.getElementById('sttEngine')?.value || 'auto');
+  const key = (document.getElementById('sttApiKeyInp')?.value || '').trim();
+  const srv = (document.getElementById('sttServerInp')?.value || '').trim().replace(/\/$/,'');
+  let mode = eng;
+  if(mode === 'auto'){
+    if(key.startsWith('gsk_')) mode = 'groq';
+    else if(key.length > 15) mode = 'gemini';
+    else if(srv) mode = 'server';
+    else mode = 'none';
+  }
+  if(mode === 'browser' || mode === 'none'){
+    if(st) st.innerText = 'Chưa cấu hình STT';
+    if(box){
+      box.style.borderColor = '#f59e0b';
+      box.style.color = '#fde68a';
+      box.innerText = 'Đã thu xong âm thanh! Hãy nhập URL Server Python PC hoặc dán Gemini/Groq API Key ở dưới để dịch thành chữ & chạy lệnh.';
+    }
+    return;
+  }
+  if(st) st.innerText = '⏳ Đang dịch giọng nói...';
+  if(box){
+    box.style.borderColor = '#38bdf8';
+    box.style.color = '#bae6fd';
+    box.innerText = '⏳ Đang chuyển giọng nói Mic Tay cầm thành chữ...';
+  }
+  try{
+    let text = '';
+    if(mode === 'server'){
+      if(!srv) throw new Error('Chưa nhập URL Server Python PC');
+      const r = await fetch(`${srv}/stt`, {method:'POST', headers:{'Content-Type':'audio/wav'}, body:blob});
+      const j = await r.json();
+      if(!r.ok || j.ok === false) throw new Error(j.error || ('HTTP ' + r.status));
+      text = (j.text || '').trim();
+    } else if(mode === 'groq'){
+      if(!key) throw new Error('Chưa nhập Groq API Key');
+      const fd = new FormData();
+      fd.append('file', blob, 'audio.wav');
+      fd.append('model', 'whisper-large-v3-turbo');
+      fd.append('language', 'vi');
+      const r = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
+        method:'POST',
+        headers:{'Authorization': 'Bearer ' + key},
+        body:fd
+      });
+      const j = await r.json();
+      if(!r.ok) throw new Error((j.error && j.error.message) || ('HTTP ' + r.status));
+      text = (j.text || '').trim();
+    } else if(mode === 'gemini'){
+      if(!key) throw new Error('Chưa nhập Gemini API Key');
+      const b64 = await blobToBase64(blob);
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(key)}`;
+      const body = {
+        contents:[{
+          parts:[
+            {text:'Nghe đoạn ghi âm tiếng Việt sau và chỉ trả về đúng nguyên văn câu người dùng vừa nói (không giải thích, không thêm dấu ngoặc kép). Nếu không nghe rõ tiếng nói thì trả về rỗng.'},
+            {inline_data:{mime_type:'audio/wav', data:b64}}
+          ]
+        }]
+      };
+      const r = await fetch(url, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+      const j = await r.json();
+      if(!r.ok) throw new Error((j.error && j.error.message) || ('HTTP ' + r.status));
+      text = (j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts)
+        ? j.candidates[0].content.parts.map(p=>p.text||'').join(' ').trim() : '';
+    }
+    if(text){
+      if(st) st.innerText = `✅ Xong (#${seq})`;
+      handleRecognizedSentence(text, true);
+    } else {
+      if(st) st.innerText = 'Không nghe rõ';
+      if(box){ box.style.borderColor='#f59e0b'; box.style.color='#fde68a'; box.innerText='Không nhận ra tiếng nói rõ ràng — thử nói to và gần mic hơn'; }
+    }
+  }catch(e){
+    if(st) st.innerText = 'Lỗi STT';
+    if(box){ box.style.borderColor='#ef4444'; box.style.color='#fca5a5'; box.innerText='Lỗi nhận diện: ' + e.message; }
+  }
+}
+function resetMicIdleUi(){
+  const st = document.getElementById('sttStatus');
+  if(st && (st.innerText.includes('ĐANG THU') || st.innerText.includes('Đang lấy'))) st.innerText = 'Sẵn sàng';
+  const hw = document.getElementById('hWavStat');
+  if(hw && (hw.innerText.includes('Đang giữ') || hw.innerText.includes('Đang thu') || hw.innerText.includes('đang tải'))) {
+    hw.innerText = 'Nhả Nút Đen (13) để nhận diện giọng nói & chạy lệnh';
+  }
+}
+function pollHandleWavNow(retries=8){
   const st = document.getElementById('hWavStat');
-  if(!g_handleIp || g_handleIp === '0.0.0.0') return;
+  if(!g_handleIp || g_handleIp === '0.0.0.0'){ resetMicIdleUi(); return; }
   if(g_wavPollTimer) clearTimeout(g_wavPollTimer);
   g_wavPollTimer = setTimeout(async ()=>{
     try{
       const r = await fetch(`http://${g_handleIp}/status`, {mode:'cors'});
       const d = await r.json();
-      if(d.ready && !d.recording){
+      if(d.ready && !d.recording && d.recSeq && d.recSeq !== g_lastTranscribedSeq){
+        g_lastTranscribedSeq = d.recSeq;
+        if(st) st.innerText = `Đã thu ${(d.samples/16000).toFixed(2)}s (#${d.recSeq}) — Đang tải & dịch...`;
+        const wr = await fetch(`http://${g_handleIp}/audio.wav?t=${Date.now()}`, {mode:'cors'});
+        const blob = await wr.blob();
         const p = document.getElementById('handleWavEl');
-        if(p){ p.src = `http://${g_handleIp}/audio.wav?t=${Date.now()}`; p.load(); }
-        if(st) st.innerText = `Đã thu ${(d.samples/16000).toFixed(2)}s (#${d.recSeq}) — Bấm Play`;
+        if(p){ p.src = URL.createObjectURL(blob); p.load(); }
+        if(st) st.innerText = `Đã thu ${(d.samples/16000).toFixed(2)}s (#${d.recSeq}) — Bấm Play để nghe lại`;
+        transcribeHandleWav(blob, d.recSeq);
       }else if(retries > 0){
         pollHandleWavNow(retries - 1);
+      }else{
+        resetMicIdleUi();
       }
-    }catch(e){ console.error('refresh err:', e); }
-  }, 150);
+    }catch(e){
+      console.error('wav poll err:', e);
+      resetMicIdleUi();
+    }
+  }, 180);
 }
 function holdMicStart(ev){
   if(ev && ev.preventDefault) ev.preventDefault();
-  if(g_handleIp && g_handleIp !== '0.0.0.0'){
+  const eng = (document.getElementById('sttEngine')?.value || 'auto');
+  const hasHandle = (g_handleIp && g_handleIp !== '0.0.0.0');
+  if(hasHandle && eng !== 'browser'){
     fetch(`http://${g_handleIp}/rec`, {mode:'cors'}).catch(()=>{});
     const hw = document.getElementById('hWavStat');
-    if(hw) hw.innerText = '🔴 Đang thu Mic Tay cầm...';
+    if(hw) hw.innerText = '🔴 Đang thu Mic Tay cầm (INMP441)...';
+    const st = document.getElementById('sttStatus');
+    if(st) st.innerText = '🔴 ĐANG THU MIC...';
+    const b = document.getElementById('sttStartBtn');
+    if(b){ b.innerText = '🔴 ĐANG THU — NHẢ RA ĐỂ NHẬN DIỆN'; b.className='b-stop'; }
+  } else {
+    startVoiceSTT();
   }
-  startVoiceSTT();
 }
 function holdMicEnd(ev){
   if(ev && ev.preventDefault) ev.preventDefault();
-  if(g_handleIp && g_handleIp !== '0.0.0.0'){
-    fetch(`http://${g_handleIp}/rec_stop`, {mode:'cors'}).then(()=>pollHandleWavNow(5)).catch(()=>{});
+  const eng = (document.getElementById('sttEngine')?.value || 'auto');
+  const hasHandle = (g_handleIp && g_handleIp !== '0.0.0.0');
+  if(hasHandle && eng !== 'browser'){
+    const b = document.getElementById('sttStartBtn');
+    if(b){ b.innerText = '🎙️ GIỮ ĐỂ NÓI (HOẶC GIỮ NÚT ĐEN 13)'; b.className='b-go'; }
+    const st = document.getElementById('sttStatus');
+    if(st) st.innerText = '⏳ Đang lấy âm thanh...';
+    const hw = document.getElementById('hWavStat');
+    if(hw) hw.innerText = 'Đã nhả nút — đang tải âm thanh từ tay cầm...';
+    fetch(`http://${g_handleIp}/rec_stop`, {mode:'cors'}).then(()=>pollHandleWavNow(8)).catch(()=>resetMicIdleUi());
+  } else {
+    stopVoiceSTT();
   }
-  stopVoiceSTT();
 }
 function onPhysicalBtnAHoldStart(){
   const hw = document.getElementById('hWavStat');
-  if(hw) hw.innerText = '🔴 Đang giữ Nút Đen (13) — Hãy nói...';
-  startVoiceSTT();
+  if(hw) hw.innerText = '🔴 Đang giữ Nút Đen (13) — Hãy nói vào Mic tay cầm...';
+  const st = document.getElementById('sttStatus');
+  if(st) st.innerText = '🔴 ĐANG THU MIC...';
+  const eng = (document.getElementById('sttEngine')?.value || 'auto');
+  if(eng === 'browser') startVoiceSTT();
 }
 function onPhysicalBtnARelease(){
-  stopVoiceSTT();
-  pollHandleWavNow(6);
+  const eng = (document.getElementById('sttEngine')?.value || 'auto');
+  if(eng === 'browser') stopVoiceSTT();
+  const st = document.getElementById('sttStatus');
+  if(st) st.innerText = '⏳ Đang lấy âm thanh...';
+  const hw = document.getElementById('hWavStat');
+  if(hw) hw.innerText = 'Đã nhả Nút Đen (13) — đang tải âm thanh...';
+  pollHandleWavNow(8);
 }
 function mapVoiceToServo(rawText){
   const raw = (rawText || '').toLowerCase().trim();
@@ -869,17 +1045,17 @@ function mapVoiceToServo(rawText){
   if(t.includes('bat servo') || t.includes('bat dong co') || t.includes('khoi dong') || t.includes('mo servo')){
     return {type:'cmd', c:'stand', label:'STAND (Bật & Đứng dậy)', tts:'Đã bật servo'};
   }
-  if(t.includes('ngang trai') || t.includes('sang trai')) return {type:'cmd', c:'sleft', label:'STRAFE_LEFT (Đi ngang trái)', tts:'Đi ngang trái'};
-  if(t.includes('ngang phai') || t.includes('sang phai')) return {type:'cmd', c:'sright', label:'STRAFE_RIGHT (Đi ngang phải)', tts:'Đi ngang phải'};
-  if(t.includes('re trai') || t.includes('quay trai') || t === 'trai') return {type:'cmd', c:'left', label:'TURN_LEFT (Rẽ trái)', tts:'Rẽ trái'};
-  if(t.includes('re phai') || t.includes('quay phai') || t === 'phai') return {type:'cmd', c:'right', label:'TURN_RIGHT (Rẽ phải)', tts:'Rẽ phải'};
+  if(t.includes('ngang trai') || t.includes('sang trai') || t.includes('ne trai')) return {type:'cmd', c:'sleft', label:'STRAFE_LEFT (Đi ngang trái)', tts:'Đi ngang trái'};
+  if(t.includes('ngang phai') || t.includes('sang phai') || t.includes('ne phai')) return {type:'cmd', c:'sright', label:'STRAFE_RIGHT (Đi ngang phải)', tts:'Đi ngang phải'};
+  if(t.includes('re trai') || t.includes('quay trai') || t.includes('queo trai') || t.includes('ben trai') || t === 'trai') return {type:'cmd', c:'left', label:'TURN_LEFT (Rẽ trái)', tts:'Rẽ trái'};
+  if(t.includes('re phai') || t.includes('quay phai') || t.includes('queo phai') || t.includes('ben phai') || t === 'phai') return {type:'cmd', c:'right', label:'TURN_RIGHT (Rẽ phải)', tts:'Rẽ phải'};
   if(t.includes('di cham') || t.includes('bo toi') || t === 'bo') return {type:'cmd', c:'crawl', label:'CRAWL_FWD (Đi chậm 3 chân)', tts:'Đi chậm'};
-  if(t.includes('di toi') || t.includes('di thang') || t.includes('tien') || t.includes('buoc toi') || t.includes('walk')) return {type:'cmd', c:'walk', label:'WALK_FWD (Đi tới)', tts:'Đi tới'};
+  if(t.includes('di toi') || t.includes('di thang') || t.includes('tien') || t.includes('di len') || t.includes('buoc toi') || t.includes('di bo') || t.includes('walk')) return {type:'cmd', c:'walk', label:'WALK_FWD (Đi thẳng / Đi tới)', tts:'Đi tới'};
   if(t.includes('di lui') || t.includes('lui') || t.includes('back')) return {type:'cmd', c:'back', label:'WALK_BACK (Đi lùi)', tts:'Đi lùi'};
   if(t.includes('ngoi') || t.includes('sit')) return {type:'cmd', c:'sit', label:'POSE_SIT (Tư thế ngồi)', tts:'Ngồi xuống'};
   if(t.includes('nam') || t.includes('lie')) return {type:'cmd', c:'lie', label:'POSE_LIE (Tư thế nằm)', tts:'Nằm xuống'};
-  if(raw.includes('đứng') || t.includes('dung day') || t.includes('stand')) return {type:'cmd', c:'stand', label:'POSE_STAND (Tư thế đứng)', tts:'Đứng lên'};
-  if(t.includes('chao') || t.includes('vay') || t.includes('wave')) return {type:'cmd', c:'wave', label:'POSE_WAVE (Giơ chân chào)', tts:'Chào bạn'};
+  if(raw.includes('đứng') || t.includes('dung day') || t.includes('dung len') || t.includes('stand')) return {type:'cmd', c:'stand', label:'POSE_STAND (Tư thế đứng)', tts:'Đứng lên'};
+  if(t.includes('chao') || t.includes('vay') || t.includes('gio chan') || t.includes('wave')) return {type:'cmd', c:'wave', label:'POSE_WAVE (Giơ chân chào)', tts:'Chào bạn'};
   if(t.includes('ve giua') || t.includes('home')) return {type:'cmd', c:'home', label:'HOME (12 servo về 90 độ)', tts:'Về góc giữa'};
   if(t.includes('tu dong') || t.includes('dan duong')) return {type:'cmd', c:'mode_auto', label:'GUIDE_AUTO (Chế độ tự động)', tts:'Chế độ tự động'};
   if(t.includes('thu cong') || t.includes('dung gac')) return {type:'cmd', c:'mode_manual', label:'MANUAL (Chế độ thủ công)', tts:'Chế độ thủ công'};
@@ -1154,6 +1330,7 @@ function toggleAutoMoney(on){
 }
 document.getElementById('camIpInp').addEventListener('input', e=>{ e.target.dataset.edited='1'; });
 document.getElementById('srvUrlInp').value = localStorage.getItem('srvUrl') || '';
+loadSttConfig();
 document.addEventListener('keydown', e=>{
   if(e.target && (e.target.tagName==='INPUT' || e.target.tagName==='TEXTAREA')) return;
   if(e.code==='Space'){ e.preventDefault(); cmd('stop','Đã dừng khẩn cấp'); }
@@ -1174,7 +1351,7 @@ refreshTimer = setInterval(refresh, 1500);
 </html>
 )rawliteral";
 
-WebController::WebController(Quadruped &dog, LU9685Driver &driver, MPU6050IMU &imu,
+WebController::WebController(Quadruped &dog, PCA9685Driver &driver, MPU6050IMU &imu,
                              DualUltrasonic &uss, AutoAvoid &autoAvoid)
     : _dog(dog), _driver(driver), _imu(imu), _uss(uss), _autoAvoid(autoAvoid),
       _telem(nullptr), _vision(nullptr), _server(80), _lastWebActivityMs(0), _watchdogArmed(false) {}
@@ -1242,21 +1419,17 @@ void WebController::handleRoot() {
 
 void WebController::handleStatus() {
   touchActivity();
-  String lu = "DISCONNECTED";
-  if (_driver.getTransport() == LU9685Driver::Transport::I2C) {
-    if (_driver.hasCommError()) {
-      lu = "I2C ERR";
-    } else {
-      char buf[24];
-      snprintf(buf, sizeof(buf), "I2C 0x%02X", _driver.getAddress());
-      lu = buf;
-    }
-  } else if (_driver.getTransport() == LU9685Driver::Transport::UART) {
-    lu = "UART";
+  String pca = "DISCONNECTED";
+  if (_driver.isConnected()) {
+    char buf[24];
+    snprintf(buf, sizeof(buf), "I2C 0x%02X", _driver.getAddress());
+    pca = buf;
+  } else if (_driver.hasCommError()) {
+    pca = "I2C ERR";
   }
 
   String json = "{";
-  json += "\"lu9685\":\"" + lu + "\",";
+  json += "\"pca9685\":\"" + pca + "\",";
   json += "\"mode\":\"" + String(_dog.getModeName()) + "\",";
   json += "\"enabled\":" + String(_dog.isEnabled() ? "true" : "false") + ",";
   json += "\"balance\":" + String(_dog.isBalanceEnabled() ? "true" : "false") + ",";
@@ -1272,7 +1445,8 @@ void WebController::handleStatus() {
           ",\"roll\":" + String(_imu.getRoll(), 2) +
           ",\"pitch\":" + String(_imu.getPitch(), 2) + "},";
   json += "\"uss\":{\"l\":" + String(_uss.getLeftCm(), 1) +
-          ",\"r\":" + String(_uss.getRightCm(), 1) + "},";
+          ",\"r\":" + String(_uss.getRightCm(), 1) +
+          ",\"b\":" + String(_uss.getRearCm(), 1) + "},";
   json += "\"auto\":{\"on\":" + String(_autoAvoid.isEnabled() ? "true" : "false") +
           ",\"state\":\"" + String(_autoAvoid.getStateName()) + "\"},";
   json += "\"poses\":{\"sit\":" + String(_dog.hasSitPose() ? "true" : "false") +
@@ -1380,7 +1554,6 @@ void WebController::handleCmd() {
     _watchdogArmed = true;
     if (!_dog.isEnabled()) {
       _dog.moveToStand();
-      _dog.setBalanceEnabled(true);
     }
     if (c == "walk") _dog.setMode(RobotMode::WALK_FWD);
     else if (c == "crawl") _dog.setMode(RobotMode::CRAWL_FWD);
@@ -1401,7 +1574,6 @@ void WebController::handleCmd() {
     _autoAvoid.setEnabled(false);
     if (!_dog.isEnabled()) {
       _dog.moveToStand();
-      _dog.setBalanceEnabled(true);
     } else {
       _dog.setMode(RobotMode::POSE);
     }
@@ -1492,7 +1664,7 @@ void WebController::handleServo() {
   _autoAvoid.setEnabled(false);
   _watchdogArmed = false;
   bool ok = _dog.setRawServo(static_cast<uint8_t>(ch), static_cast<uint8_t>(a));
-  _server.send(ok ? 200 : 500, "text/plain", ok ? "OK" : "LU9685 write failed");
+  _server.send(ok ? 200 : 500, "text/plain", ok ? "OK" : "PCA9685 write failed");
 }
 
 void WebController::handleCal() {

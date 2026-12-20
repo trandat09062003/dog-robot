@@ -2,7 +2,7 @@
 
 #include <Arduino.h>
 #include <Preferences.h>
-#include "LU9685Driver.h"
+#include "PCA9685Driver.h"
 #include "RobotConfig.h"
 
 struct LegAngles {
@@ -31,7 +31,7 @@ enum class RobotMode : uint8_t {
 
 class Quadruped {
 public:
-  explicit Quadruped(LU9685Driver &driver);
+  explicit Quadruped(PCA9685Driver &driver);
 
   void begin();
   void update(); // Call frequently in loop(); runs at 50Hz internally
@@ -105,7 +105,7 @@ public:
   bool isBalanceEnabled() const { return _balanceEnabled; }
 
 private:
-  LU9685Driver &_driver;
+  PCA9685Driver &_driver;
   Preferences _prefs;
   ServoConfig _cfg[NUM_SERVOS];
 

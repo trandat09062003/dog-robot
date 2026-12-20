@@ -113,6 +113,7 @@ static bool g_recReady = false;
 static size_t g_recCount = 0;
 static uint32_t g_recSeq = 0;
 static float g_dcOffset = 0.0f;
+static bool g_dcInit = false;
 static WebServer g_web(80);
 static bool g_webStarted = false;
 
@@ -140,21 +141,56 @@ static void finalizeWavHeader(size_t sampleCount) {
   writeLe32(g_wavBuf + 40, dataBytes);
 }
 
+static void normalizeWavBuffer(size_t sampleCount) {
+  if (!g_wavBuf || sampleCount < 16) return;
+  int16_t *pcm = reinterpret_cast<int16_t *>(g_wavBuf + 44);
+  int64_t sum = 0;
+  for (size_t i = 0; i < sampleCount; ++i) sum += pcm[i];
+  float mean = static_cast<float>(sum) / static_cast<float>(sampleCount);
+  float maxAbs = 0.0f;
+  for (size_t i = 0; i < sampleCount; ++i) {
+    float v = static_cast<float>(pcm[i]) - mean;
+    float a = fabsf(v);
+    if (a > maxAbs) maxAbs = a;
+  }
+  float gain = (maxAbs > 80.0f) ? (22000.0f / maxAbs) : 1.0f;
+  if (gain > 20.0f) gain = 20.0f;
+  if (gain < 1.0f) gain = 1.0f;
+  for (size_t i = 0; i < sampleCount; ++i) {
+    float v = (static_cast<float>(pcm[i]) - mean) * gain;
+    if (v > 32767.0f) v = 32767.0f;
+    if (v < -32768.0f) v = -32768.0f;
+    pcm[i] = static_cast<int16_t>(v);
+  }
+}
+
 static void startWavRecord() {
   if (!g_micReady) return;
   if (!g_wavBuf) {
     g_wavBuf = static_cast<uint8_t *>(malloc(44 + WAV_MAX_SAMPLES * sizeof(int16_t)));
   }
-  if (!g_wavBuf) return;
+  if (!g_wavBuf) {
+    Serial.println(F("[WARN] WAV buffer alloc failed (out of heap)"));
+    return;
+  }
+  i2s_zero_dma_buffer(I2S_NUM_0);
+  g_dcOffset = 0.0f;
+  g_dcInit = false;
   g_recCount = 0;
   g_recActive = true;
   g_recReady = false;
+  g_micRms = 0.0f;
+  g_micPeak = 0.0f;
   Serial.println(F("[MIC WAV] Hold start -> recording INMP441..."));
 }
 
 static void stopWavRecord() {
   if (!g_recActive) return;
   g_recActive = false;
+  g_micRms = 0.0f;
+  g_micPeak = 0.0f;
+  g_micVoice = false;
+  normalizeWavBuffer(g_recCount);
   finalizeWavHeader(g_recCount);
   g_recReady = (g_recCount > 800);
   g_recSeq++;
@@ -223,7 +259,7 @@ static void initAudio() {
       .channel_format = I2S_CHANNEL_FMT_RIGHT_LEFT,
       .communication_format = I2S_COMM_FORMAT_STAND_I2S,
       .intr_alloc_flags = ESP_INTR_FLAG_LEVEL1,
-      .dma_buf_count = 4,
+      .dma_buf_count = 8,
       .dma_buf_len = 128,
       .use_apll = false};
   const i2s_pin_config_t micPins = {
@@ -244,7 +280,7 @@ static void initAudio() {
       .channel_format = I2S_CHANNEL_FMT_ONLY_LEFT,
       .communication_format = I2S_COMM_FORMAT_STAND_I2S,
       .intr_alloc_flags = ESP_INTR_FLAG_LEVEL1,
-      .dma_buf_count = 4,
+      .dma_buf_count = 8,
       .dma_buf_len = 128,
       .use_apll = false,
       .tx_desc_auto_clear = true};
@@ -333,21 +369,30 @@ static void pollMic(bool blockingPrint = false) {
   g_micMinRaw = useR ? minR : minL;
   g_micMaxRaw = useR ? maxR : maxL;
   g_micNonZero = useR ? nzR : nzL;
-  g_micVoice = (g_micRms > 22.0f);
+  g_micVoice = (g_micRms > 38.0f);
 
   if (g_recActive && g_wavBuf) {
     int16_t *pcm = reinterpret_cast<int16_t *>(g_wavBuf + 44);
     for (size_t i = 0; i < pairs && g_recCount < WAV_MAX_SAMPLES; ++i) {
-      g_dcOffset = g_dcOffset * 0.995f + static_cast<float>(vals[i]) * 0.005f;
-      float ac = (static_cast<float>(vals[i]) - g_dcOffset) * 5.0f;
+      if (!g_dcInit) {
+        g_dcOffset = static_cast<float>(vals[i]);
+        g_dcInit = true;
+      } else {
+        g_dcOffset = g_dcOffset * 0.995f + static_cast<float>(vals[i]) * 0.005f;
+      }
+      float ac = (static_cast<float>(vals[i]) - g_dcOffset) * 4.0f;
       if (ac > 32767.0f) ac = 32767.0f;
       if (ac < -32768.0f) ac = -32768.0f;
       pcm[g_recCount++] = static_cast<int16_t>(ac);
     }
     if (g_recCount >= WAV_MAX_SAMPLES) {
+      normalizeWavBuffer(g_recCount);
       finalizeWavHeader(g_recCount);
       g_recActive = false;
       g_recReady = true;
+      g_micRms = 0.0f;
+      g_micPeak = 0.0f;
+      g_micVoice = false;
       g_recSeq++;
       Serial.printf("[MIC WAV] Ready seq=%lu (%u samples)\n",
                     static_cast<unsigned long>(g_recSeq), static_cast<unsigned>(g_recCount));
@@ -559,6 +604,12 @@ void setup() {
   }
 
   initAudio();
+  if (g_micReady && !g_wavBuf) {
+    g_wavBuf = static_cast<uint8_t *>(malloc(44 + WAV_MAX_SAMPLES * sizeof(int16_t)));
+    Serial.printf("[%s] WAV buffer (%u bytes)\n",
+                  g_wavBuf ? "OK" : "WARN",
+                  static_cast<unsigned>(44 + WAV_MAX_SAMPLES * sizeof(int16_t)));
+  }
   Serial.printf("[%s] INMP441 I2S0 Mic (SCK=%d, WS=%d, SD=%d)\n",
                 g_micReady ? "OK" : "WARN", PIN_MIC_SCK, PIN_MIC_WS, PIN_MIC_SD);
 
@@ -662,7 +713,7 @@ void loop() {
   // Group 2: Thumbstick Joystick (VRX, VRY, SW)
   int rawX = analogRead(PIN_JOY_VRX);
   int rawY = analogRead(PIN_JOY_VRY);
-  int joyX = map(rawX, 0, 4095, -100, 100);
+  int joyX = map(rawX, 0, 4095, 100, -100); // Inverted X so push left = -100 (TURN_LEFT), push right = +100 (TURN_RIGHT)
   int joyY = map(rawY, 0, 4095, -100, 100);
   if (abs(joyX) < 12) joyX = 0;
   if (abs(joyY) < 12) joyY = 0;
@@ -698,8 +749,10 @@ void loop() {
       Serial.println(F("[BTN A - D13] RELEASE -> Stop Recording"));
     }
   }
-  bool btnA = curA;
-  if (curB && !prevB) {
+  bool btnA = prevA; // Send debounced state matching actual WAV recording
+  static uint32_t lastBMs = 0;
+  if (curB && !prevB && (now - lastBMs >= 250)) {
+    lastBMs = now;
     g_opMode = (g_opMode == OP_GUIDE_AUTO) ? OP_GUARD_STAY : OP_GUIDE_AUTO;
     g_sosActive = false; // Allow clearing SOS with Mode switch
     playAmpTone((g_opMode == OP_GUARD_STAY) ? 520.0f : 780.0f, 120);
@@ -778,13 +831,15 @@ void loop() {
   if (g_webStarted) {
     g_web.handleClient();
   }
+  // Only capture mic when Hold-to-Talk is active (no idle mic noise when button not pressed)
   if (g_recActive) {
     for (int k = 0; k < 12 && g_recActive; ++k) {
       pollMic(false);
     }
-  } else if (now - g_lastMicPollMs >= 40) {
-    g_lastMicPollMs = now;
-    pollMic(false);
+  } else {
+    g_micRms = 0.0f;
+    g_micPeak = 0.0f;
+    g_micVoice = false;
   }
   if (Serial.available()) {
     static String sLine;

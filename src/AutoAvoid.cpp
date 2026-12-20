@@ -1,7 +1,8 @@
 #include "AutoAvoid.h"
 #include <math.h>
 
-static constexpr float AVOID_DIST_CM = 28.0f;    // Obstacle trigger threshold (L or R)
+static constexpr float AVOID_DIST_CM = 28.0f;    // Front obstacle trigger threshold (L or R)
+static constexpr float REAR_STOP_DIST_CM = 22.0f; // Rear HY-SRF05 stop-backing threshold
 static constexpr float CLEAR_DIST_CM = 42.0f;    // Clearance threshold for timed fallback
 static constexpr float TARGET_TURN_DEG = 85.0f;  // Stop at ~85 deg so inertia settles near 90 deg
 static constexpr uint32_t CHECK_MS = 50;         // Evaluate every 50 ms for accurate yaw stop
@@ -38,7 +39,6 @@ void AutoAvoid::setEnabled(bool enabled) {
   if (_enabled) {
     if (!_dog.isEnabled() || _dog.getMode() != RobotMode::POSE) {
       _dog.moveToStand(900);
-      _dog.setBalanceEnabled(true);
       _state = State::PRE_STAND;
       Serial.println(F("[AUTO] Obstacle avoidance ENABLED -> STANDING first (950ms)..."));
     } else {
@@ -131,7 +131,12 @@ void AutoAvoid::update() {
       }
     }
   } else if (_state == State::BACKING) {
-    if (elapsed >= BACK_MS) {
+    bool rearBlocked = _uss.hasRearSensor() && (_uss.getRearCm() < REAR_STOP_DIST_CM);
+    if (elapsed >= BACK_MS || rearBlocked) {
+      if (rearBlocked) {
+        Serial.printf("[AUTO] Rear obstacle (%.0f cm) -> stop backing early, turn now\n",
+                      _uss.getRearCm());
+      }
       // Choose ONE locked turn direction toward the obstacle-free side
       if (distL > distR + 5.0f) {
         _turnDir = RobotMode::TURN_LEFT;

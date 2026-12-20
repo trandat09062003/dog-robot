@@ -7,7 +7,7 @@
 #include "DualUltrasonic.h"
 #include "EmailAlert.h"
 #include "EspNowProtocol.h"
-#include "LU9685Driver.h"
+#include "PCA9685Driver.h"
 #include "MPU6050IMU.h"
 #include "Quadruped.h"
 #include "SafetySystem.h"
@@ -66,7 +66,7 @@ struct RobotTelemetry {
 
 class WebController {
 public:
-  WebController(Quadruped &dog, LU9685Driver &driver, MPU6050IMU &imu,
+  WebController(Quadruped &dog, PCA9685Driver &driver, MPU6050IMU &imu,
                 DualUltrasonic &uss, AutoAvoid &autoAvoid);
 
   void begin(const char *apSsid = "RobotDog-ESP32",
@@ -81,7 +81,7 @@ public:
 
 private:
   Quadruped &_dog;
-  LU9685Driver &_driver;
+  PCA9685Driver &_driver;
   MPU6050IMU &_imu;
   DualUltrasonic &_uss;
   AutoAvoid &_autoAvoid;
