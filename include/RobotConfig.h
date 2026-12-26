@@ -46,9 +46,11 @@ static constexpr int PIN_USS_REAR_ECHO = 5;
 static constexpr int PIN_USS_SIDE_TRIG = -1;
 static constexpr int PIN_USS_SIDE_ECHO = -1;
 
-// Default Station Wi-Fi (connects on boot when available, keeps RobotDog-ESP32 AP as fallback)
+// Default Station Wi-Fi (auto-picks strongest visible between primary & alt, keeps RobotDog-ESP32 AP as fallback)
 static constexpr const char *STA_WIFI_SSID = "VIETSET_TECH";
 static constexpr const char *STA_WIFI_PASS = "vs68686868";
+static constexpr const char *ALT_WIFI_SSID = "Nha Tro 5";
+static constexpr const char *ALT_WIFI_PASS = "1234567890";
 
 // Rear blind-spot PIR sensor (3.3V output) & Robot VBAT ADC1 (100k/33k divider)
 static constexpr int PIN_PIR_REAR = 39; // VN (input-only)

@@ -30,7 +30,32 @@ enum RobotFlags : uint8_t {
   RFLAG_USER_FAR  = 0x04, // Di xa nguoi -> dung & canh bao
   RFLAG_GPS_FIX   = 0x08, // GPS da bat duoc toa do
   RFLAG_CAM_OK    = 0x10, // ESP32-CAM dang hoat dong
-  RFLAG_FAILSAFE  = 0x20  // Robot dang kich hoat Failsafe
+  RFLAG_FAILSAFE  = 0x20, // Robot dang kich hoat Failsafe
+  RFLAG_WALKING   = 0x40  // Robot dang di chuyen -> kich hoat canh bao vat can
+};
+
+enum VoiceCmdCode : uint8_t {
+  VCMD_NONE = 0,
+  VCMD_WALK,
+  VCMD_CRAWL,
+  VCMD_BACK,
+  VCMD_LEFT,
+  VCMD_RIGHT,
+  VCMD_SLEFT,
+  VCMD_SRIGHT,
+  VCMD_STAND,
+  VCMD_SIT,
+  VCMD_LIE,
+  VCMD_WAVE,
+  VCMD_STOP,
+  VCMD_OFF,
+  VCMD_HOME,
+  VCMD_MODE_AUTO,
+  VCMD_MODE_MANUAL,
+  VCMD_SORT_MISSING,
+  VCMD_SORT_MISPLACED,
+  VCMD_SORT_RESET,
+  VCMD_MONEY
 };
 
 #pragma pack(push, 1)
@@ -45,6 +70,8 @@ struct HandleToRobotPacket {
   uint8_t handleBatPct; // 0..100% pin Tay cam
   uint8_t micRms;       // 0..100 muc am thanh Mic INMP441 tren Tay cam
   uint8_t handleIp[4];  // Dia chi IP Wi-Fi cua Tay cam (0.0.0.0 neu chua co)
+  uint8_t voiceCmd;     // VoiceCmdCode tu AI Mic Online
+  uint8_t voiceSeq;     // Tang +1 moi lan co lenh giong noi moi
 };
 
 struct RobotToHandlePacket {

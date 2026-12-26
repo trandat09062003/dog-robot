@@ -42,6 +42,8 @@ static constexpr uint16_t CAM_UDP_CMD_PORT   = 4212; // ESP32 Chinh -> CAM qua W
 // Che do 2: Neu khong thay router, tu dong thu ket noi AP "RobotDog-ESP32"
 static constexpr const char *WIFI_STA_SSID = "VIETSET_TECH";
 static constexpr const char *WIFI_STA_PASS = "vs68686868";
+static constexpr const char *WIFI_ALT_SSID = "Nha Tro 5";
+static constexpr const char *WIFI_ALT_PASS = "1234567890";
 
 static constexpr const char *ROBOT_AP_SSID = "RobotDog-ESP32";
 static constexpr const char *ROBOT_AP_PASS = "12345678";

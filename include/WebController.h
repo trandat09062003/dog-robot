@@ -78,6 +78,7 @@ public:
   void setVisionBridge(VisionBridge *vision) { _vision = vision; }
   void setSafetySystem(SafetySystem *safety) { _safety = safety; }
   void setEmailAlert(EmailAlert *email) { _email = email; }
+  bool executeCommand(const String &c, String *errMsg = nullptr);
 
 private:
   Quadruped &_dog;
@@ -92,6 +93,20 @@ private:
   WebServer _server;
   uint32_t _lastWebActivityMs;
   bool _watchdogArmed;
+  String _lastCmd = "off";
+
+  uint8_t _sortMissingAngle = 0;
+  uint8_t _sortMisplacedAngle = 0;
+  uint8_t _sortIdleAngle = 0;
+  uint8_t _sortPushAngle = 90;
+  uint32_t _sortReturnAt[2] = {0, 0};
+  uint32_t _sortMissingCnt = 0;
+  uint32_t _sortMisplacedCnt = 0;
+  uint8_t _sortActiveMask = 0;
+
+  void triggerSortServo(uint8_t idx, uint16_t holdMs = 800);
+  void updateSortServos();
+  void handleSort();
 
   void touchActivity();
   void handleRoot();

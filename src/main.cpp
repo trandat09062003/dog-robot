@@ -569,6 +569,32 @@ static void handleSmartHandleCommand(const HandleToRobotPacket &cmd) {
   }
   prevStatReq = curStatReq;
 
+  // Smart Handle Online Voice AI Command over ESP-NOW
+  static uint8_t prevVoiceSeq = 0;
+  static bool voiceSeqInit = false;
+  if (!voiceSeqInit) {
+    voiceSeqInit = true;
+    prevVoiceSeq = cmd.voiceSeq;
+  } else if (cmd.voiceSeq != prevVoiceSeq) {
+    prevVoiceSeq = cmd.voiceSeq;
+    static const char *const kVoiceCmdMap[] = {
+        nullptr,       "walk",      "crawl",     "back",      "left",
+        "right",       "sleft",     "sright",    "stand",     "sit",
+        "lie",         "wave",      "stop",      "off",       "home",
+        "mode_auto",   "mode_manual", "sort_missing", "sort_misplaced", "sort_reset", "money"};
+    if (cmd.voiceCmd == VCMD_MONEY) {
+      if (vision.isConnected()) vision.sendCommand("MONEY:SCAN");
+      Serial.println(F("[HANDLE VOICE] -> MONEY:SCAN"));
+    } else if (cmd.voiceCmd > VCMD_NONE &&
+               cmd.voiceCmd < (sizeof(kVoiceCmdMap) / sizeof(kVoiceCmdMap[0])) &&
+               kVoiceCmdMap[cmd.voiceCmd]) {
+      g_joystickDriving = false;
+      web.executeCommand(kVoiceCmdMap[cmd.voiceCmd]);
+      Serial.printf("[HANDLE VOICE] Executed '%s' (seq=%u)\n",
+                    kVoiceCmdMap[cmd.voiceCmd], static_cast<unsigned>(cmd.voiceSeq));
+    }
+  }
+
   // Analog Joystick override -> automatically wake 12 servos (PCA9685 PWM ON + Stand) before walking
   auto ensureServosActive = [&]() {
     if (!dog.isEnabled()) {
@@ -833,7 +859,7 @@ void loop() {
   tx.seq = ++g_txSeq;
   tx.ussCm[0] = static_cast<uint16_t>(constrain(uss.getLeftCm(), 0.0f, 999.0f));
   tx.ussCm[1] = static_cast<uint16_t>(constrain(uss.getRightCm(), 0.0f, 999.0f));
-  tx.ussCm[2] = 999;
+  tx.ussCm[2] = static_cast<uint16_t>(constrain(uss.getRearCm(), 0.0f, 999.0f));
   tx.ussCm[3] = 999;
   tx.rollX10 = static_cast<int16_t>(imu.getRoll() * 10.0f);
   tx.pitchX10 = static_cast<int16_t>(imu.getPitch() * 10.0f);
@@ -847,10 +873,11 @@ void loop() {
 
   uint8_t rFlags = RFLAG_NONE;
   if (safety.isDropDetected()) rFlags |= RFLAG_DROP;
-  if (safety.isRadarHumanDetected() || (g_opMode == OP_GUARD_STAY && safety.isPirTriggered())) rFlags |= RFLAG_PIR;
+  if (g_opMode == OP_GUARD_STAY && (safety.isRadarHumanDetected() || safety.isPirTriggered())) rFlags |= RFLAG_PIR;
   if (gps.hasFix()) rFlags |= RFLAG_GPS_FIX;
   if (vision.isConnected()) rFlags |= RFLAG_CAM_OK;
   if (espNow.isFailsafeTriggered()) rFlags |= RFLAG_FAILSAFE;
+  if (dog.isWalkingMode()) rFlags |= RFLAG_WALKING;
   tx.flags = rFlags;
 
   espNow.update(tx);

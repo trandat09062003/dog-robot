@@ -20,11 +20,13 @@ static constexpr int PIN_BTN_B = 14; // Red (Right): Toggle Guide Auto / Guard P
 static constexpr int PIN_BTN_C = 16; // Green (Down): OCR / Money reading
 static constexpr int PIN_BTN_D = 17; // Yellow (Left): Battery & ESP-NOW status
 
-// Haptic Relays/MOSFETs & Active Buzzers
-static constexpr int PIN_VIB_L = 4;
-static constexpr int PIN_VIB_R = 5;
-static constexpr int PIN_BUZ_L = 15;
-static constexpr int PIN_BUZ_R = 2;
+// 1 Vibration Motor (via MOSFET/NPN/Module) & 1 Active Buzzer on Smart Handle
+static constexpr int PIN_VIB   = 4;  // GPIO 4  (D4) -> Động cơ rung
+static constexpr int PIN_BUZ   = 15; // GPIO 15 (D15) -> Còi chip
+static constexpr int PIN_VIB_L = PIN_VIB;
+static constexpr int PIN_VIB_R = -1;
+static constexpr int PIN_BUZ_L = PIN_BUZ;
+static constexpr int PIN_BUZ_R = -1;
 
 // I2C LCD 1602 (auto-detect 0x27 or 0x3F)
 static constexpr int PIN_LCD_SDA = 21;

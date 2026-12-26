@@ -1,6 +1,7 @@
 #include <Arduino.h>
 #include <ArduinoJson.h>
 #include <HTTPClient.h>
+#include <Preferences.h>
 #include <WebServer.h>
 #include <WiFi.h>
 #include <Wire.h>
@@ -13,6 +14,12 @@
 #include "soc/soc.h"
 #include "EspNowProtocol.h"
 #include "HandleConfig.h"
+#if __has_include("HandleSecrets.h")
+#include "HandleSecrets.h"
+#else
+#include "HandleSecrets.example.h"
+#endif
+#include "OnlineVoiceClient.h"
 
 // ============================================================================
 // Minimal PCF8574 LCD 1602 I2C Driver (zero external library dependencies)
@@ -72,9 +79,42 @@ private:
   void data(uint8_t d) { write4(d & 0xF0, 1); write4((d << 4) & 0xF0, 1); }
 };
 
-// Handle currently uses 1 Joystick + 4 Buttons + INMP441 Mic (no MAX98357A / Vib / Buzzer)
+// Handle uses 1 Joystick + 5 Buttons + INMP441 Mic + 1 Vib Motor (GPIO 4) + 1 Buzzer (GPIO 15)
 #define ENABLE_HANDLE_AMP 0
-#define ENABLE_HANDLE_HAPTICS 0
+#define ENABLE_HANDLE_HAPTICS 1
+
+static bool g_vibActiveHigh = true;
+static bool g_buzActiveHigh = true;
+static bool g_prevFailsafe = false;
+static Preferences g_hPrefs;
+static uint32_t g_vibPulseUntilMs = 0;
+static uint32_t g_buzPulseUntilMs = 0;
+static uint32_t g_buzBeep2StartMs = 0;
+static uint32_t g_buzBeep2UntilMs = 0;
+static void setVibPin(bool on) {
+  if (PIN_VIB >= 0) digitalWrite(PIN_VIB, (on ? g_vibActiveHigh : !g_vibActiveHigh) ? HIGH : LOW);
+}
+static void setBuzPin(bool on) {
+  if (PIN_BUZ >= 0) digitalWrite(PIN_BUZ, (on ? g_buzActiveHigh : !g_buzActiveHigh) ? HIGH : LOW);
+}
+static void triggerHapticFeedback(uint16_t vibMs, uint16_t buzMs) {
+  uint32_t now = millis();
+  if (vibMs > 0) g_vibPulseUntilMs = now + vibMs;
+  if (buzMs > 0) g_buzPulseUntilMs = now + buzMs;
+}
+static void triggerConfirmDoubleBeep(bool ok) {
+  uint32_t now = millis();
+  if (ok) {
+    g_vibPulseUntilMs = now + 110;
+    g_buzPulseUntilMs = now + 75;
+    g_buzBeep2StartMs = now + 150;
+    g_buzBeep2UntilMs = now + 225;
+  } else {
+    g_buzBeep2StartMs = 0;
+    g_buzBeep2UntilMs = 0;
+    g_buzPulseUntilMs = now + 300;
+  }
+}
 
 static Lcd1602 g_lcd;
 static const uint8_t BROADCAST_MAC[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
@@ -106,7 +146,7 @@ static bool g_micVoice = false;
 static uint32_t g_lastMicPollMs = 0;
 
 static constexpr uint32_t WAV_SAMPLE_RATE = 16000;
-static constexpr size_t WAV_MAX_SAMPLES = 48000; // Up to 3.0s Hold-to-Talk @ 16kHz 16-bit mono
+static constexpr size_t WAV_MAX_SAMPLES = 40000; // Up to 2.5s Hold-to-Talk @ 16kHz (leaves heap for TLS)
 static uint8_t *g_wavBuf = nullptr;
 static bool g_recActive = false;
 static bool g_recReady = false;
@@ -116,6 +156,113 @@ static float g_dcOffset = 0.0f;
 static bool g_dcInit = false;
 static WebServer g_web(80);
 static bool g_webStarted = false;
+
+static volatile bool g_aiBusy = false;
+static uint32_t g_aiSeq = 0;
+static String g_aiText = "";
+static String g_aiCmd = "none";
+static String g_aiLabel = "Chưa có lệnh";
+static String g_aiErr = "";
+static uint32_t g_aiElapsedMs = 0;
+static uint8_t g_espVoiceCmd = VCMD_NONE;
+static uint8_t g_espVoiceSeq = 0;
+static SemaphoreHandle_t g_aiStateMutex = nullptr;
+
+static const char HANDLE_TEST_HTML[] PROGMEM = R"HTML(<!doctype html><html lang="vi"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Smart Handle AI Mic Test</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,Segoe UI,Arial;background:#0b1120;color:#e2e8f0;padding:12px}
+.wrap{max-width:720px;margin:auto}.card{background:#1e293b;border:1px solid #334155;border-radius:12px;padding:14px;margin-bottom:12px}
+h2,h3{margin:0 0 10px;color:#38bdf8}.row{display:flex;gap:8px;flex-wrap:wrap}
+button{flex:1;min-width:120px;min-height:48px;border:0;border-radius:10px;font-weight:700;font-size:.95rem;cursor:pointer;color:#fff;background:#334155;padding:8px}
+.go{background:#16a34a}.stop{background:#dc2626}.ctrl{background:#2563eb}
+.cmd-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px;margin-top:8px}
+.cmd-chip{padding:10px 6px;border-radius:9px;background:#0f172a;border:1px solid #334155;text-align:center;font-weight:700;font-size:.88rem}
+.cmd-on{background:#16a34a !important;border:2px solid #facc15 !important;color:#fff;box-shadow:0 0 14px rgba(34,197,94,.75)}
+.box{background:#0f172a;border:1px solid #334155;border-radius:8px;padding:10px;margin-top:8px}
+.meter{height:16px;background:#020617;border:1px solid #475569;border-radius:99px;overflow:hidden;margin-top:6px}
+.fill{height:100%;width:0%;background:#38bdf8;transition:width .08s}
+input{width:100%;background:#0f172a;color:#f8fafc;border:1px solid #475569;border-radius:8px;padding:9px;font-size:.95rem}
+</style></head><body><div class="wrap">
+<div class="card">
+  <h2>🎤 ESP32 Tay Cầm — Online AI Mic Test</h2>
+  <div id="netInfo" style="font-size:.85rem;color:#94a3b8">Đang kết nối...</div>
+  <div class="row" style="margin-top:10px">
+    <button id="holdBtn" class="go" onpointerdown="hStart(event)" onpointerup="hStop(event)" onpointercancel="hStop(event)">🎙️ GIỮ ĐỂ NÓI (HOẶC GIỮ NÚT ĐEN 13)</button>
+  </div>
+  <div class="box">
+    <div style="display:flex;justify-content:space-between"><span>Mic INMP441 RMS</span><b id="rmsV">0/100</b></div>
+    <div class="meter"><div id="rmsB" class="fill"></div></div>
+    <div id="wavStat" style="font-size:.85rem;color:#94a3b8;margin-top:6px">Nhấn giữ Nút Đen (13) nói 1 câu ngắn rồi nhả ra</div>
+    <audio id="aud" controls style="width:100%;margin-top:6px;height:36px"></audio>
+  </div>
+</div>
+<div class="card">
+  <h3>🧠 Kết quả Gemini Online AI</h3>
+  <div class="box">
+    <div style="font-size:.82rem;color:#94a3b8">Câu vừa nghe được:</div>
+    <div id="aiTxt" style="font-size:1.15rem;font-weight:700;margin-top:4px;color:#f8fafc">Chưa nói...</div>
+    <div id="aiCmdTxt" style="margin-top:6px;color:#4ade80;font-weight:700">Lệnh xuất ra: none</div>
+  </div>
+  <div class="cmd-grid" id="cmdGrid">
+    <div class="cmd-chip" data-c="walk">Đi thẳng (walk)</div>
+    <div class="cmd-chip" data-c="back">Đi lùi (back)</div>
+    <div class="cmd-chip" data-c="left">Rẽ trái (left)</div>
+    <div class="cmd-chip" data-c="right">Rẽ phải (right)</div>
+    <div class="cmd-chip" data-c="stand">Đứng dậy (stand)</div>
+    <div class="cmd-chip" data-c="sit">Ngồi xuống (sit)</div>
+    <div class="cmd-chip" data-c="lie">Nằm xuống (lie)</div>
+    <div class="cmd-chip" data-c="wave">Chào (wave)</div>
+    <div class="cmd-chip" data-c="stop">Dừng lại (stop)</div>
+    <div class="cmd-chip" data-c="sort_missing">Thiếu LK (CH12)</div>
+    <div class="cmd-chip" data-c="sort_misplaced">Sai vị trí (CH13)</div>
+    <div class="cmd-chip" data-c="money">Quét tiền (money)</div>
+  </div>
+  <div class="row" style="margin-top:10px">
+    <input id="txtInp" placeholder="Thử gõ câu bất kỳ: ví dụ 'cho robot tiến lên trước'..." style="flex:1">
+    <button class="ctrl" style="flex:0 0 110px" onclick="testText()">THỬ LỆNH</button>
+  </div>
+</div>
+<div class="card">
+  <h3>🔑 Gemini API Key (tuỳ chọn đổi nhanh)</h3>
+  <div class="row">
+    <input id="keyInp" type="password" placeholder="Dán Gemini API Key mới (nếu cần đổi)" style="flex:1">
+    <button class="ctrl" style="flex:0 0 110px" onclick="saveKey()">LƯU KEY</button>
+  </div>
+</div>
+</div><script>
+let lastRec=0, lastAi=0;
+function hStart(e){ e.preventDefault(); fetch('/rec').catch(()=>{}); const b=document.getElementById('holdBtn'); b.className='stop'; b.innerText='🔴 ĐANG THU — NHẢ RA ĐỂ AI XỬ LÝ'; }
+function hStop(e){ e.preventDefault(); fetch('/rec_stop').catch(()=>{}); const b=document.getElementById('holdBtn'); b.className='go'; b.innerText='🎙️ GIỮ ĐỂ NÓI (HOẶC GIỮ NÚT ĐEN 13)'; }
+function testText(){ const v=document.getElementById('txtInp').value.trim(); if(!v)return; document.getElementById('aiCmdTxt').innerText='⏳ Đang gửi Gemini AI...'; fetch('/ai?text='+encodeURIComponent(v)).then(r=>r.json()).then(renderAi); }
+function saveKey(){ const k=document.getElementById('keyInp').value.trim(); if(!k)return; fetch('/ai?key='+encodeURIComponent(k)).then(()=>alert('Đã lưu API Key!')); }
+function renderAi(d){
+  if(d.aiBusy){ document.getElementById('aiCmdTxt').innerText='⏳ Gemini Online AI đang nghe & phân loại lệnh...'; return; }
+  if(d.aiSeq !== undefined && d.aiSeq !== lastAi){
+    lastAi = d.aiSeq;
+    document.getElementById('aiTxt').innerText = d.aiText ? ('"'+d.aiText+'"') : (d.aiErr || '(Không nghe rõ tiếng nói)');
+    document.getElementById('aiCmdTxt').innerText = 'Lệnh: ' + (d.aiCmd||'none') + ' · ' + (d.aiLabel||'') + (d.aiMs ? (' ('+d.aiMs+' ms)') : '');
+    document.querySelectorAll('.cmd-chip').forEach(el=>el.classList.toggle('cmd-on', el.getAttribute('data-c')===(d.aiCmd||'none')));
+  }
+}
+async function poll(){
+  try{
+    const d = await (await fetch('/status')).json();
+    document.getElementById('netInfo').innerText = `Wi-Fi IP: ${d.ip} | Free Heap: ${d.freeHeap||0} B | ESP-NOW Seq: ${d.espVoiceSeq||0}`;
+    document.getElementById('rmsV').innerText = `${Math.round(d.rms||0)}/100`;
+    document.getElementById('rmsB').style.width = `${Math.min(100, d.rms||0)}%`;
+    if(d.recording) document.getElementById('wavStat').innerText = '🔴 Đang thu INMP441... nhả nút để gửi Gemini Online';
+    else if(d.ready && d.recSeq !== lastRec){
+      lastRec = d.recSeq;
+      document.getElementById('wavStat').innerText = `Đã thu ${(d.samples/16000).toFixed(2)}s (#${d.recSeq})`;
+      const a = document.getElementById('aud'); a.src='/audio.wav?t='+Date.now(); a.load();
+    }
+    renderAi(d);
+  }catch(e){}
+}
+setInterval(poll, 220); poll();
+</script></body></html>)HTML";
 
 static void writeLe32(uint8_t *p, uint32_t v) {
   p[0] = v & 0xFF; p[1] = (v >> 8) & 0xFF; p[2] = (v >> 16) & 0xFF; p[3] = (v >> 24) & 0xFF;
@@ -141,8 +288,8 @@ static void finalizeWavHeader(size_t sampleCount) {
   writeLe32(g_wavBuf + 40, dataBytes);
 }
 
-static void normalizeWavBuffer(size_t sampleCount) {
-  if (!g_wavBuf || sampleCount < 16) return;
+static float normalizeWavBuffer(size_t sampleCount) {
+  if (!g_wavBuf || sampleCount < 16) return 0.0f;
   int16_t *pcm = reinterpret_cast<int16_t *>(g_wavBuf + 44);
   int64_t sum = 0;
   for (size_t i = 0; i < sampleCount; ++i) sum += pcm[i];
@@ -153,8 +300,8 @@ static void normalizeWavBuffer(size_t sampleCount) {
     float a = fabsf(v);
     if (a > maxAbs) maxAbs = a;
   }
-  float gain = (maxAbs > 80.0f) ? (22000.0f / maxAbs) : 1.0f;
-  if (gain > 20.0f) gain = 20.0f;
+  float gain = (maxAbs >= 700.0f) ? (22000.0f / maxAbs) : 1.0f;
+  if (gain > 8.0f) gain = 8.0f;
   if (gain < 1.0f) gain = 1.0f;
   for (size_t i = 0; i < sampleCount; ++i) {
     float v = (static_cast<float>(pcm[i]) - mean) * gain;
@@ -162,10 +309,86 @@ static void normalizeWavBuffer(size_t sampleCount) {
     if (v < -32768.0f) v = -32768.0f;
     pcm[i] = static_cast<int16_t>(v);
   }
+  return maxAbs;
+}
+
+static void voiceAiWorkerTask(void *) {
+  size_t wavLen = 44 + g_recCount * sizeof(int16_t);
+  VoiceAiResult res;
+  OnlineVoice::recognizeWavToCmd(g_wavBuf, wavLen, res);
+
+  if (g_aiStateMutex && xSemaphoreTake(g_aiStateMutex, pdMS_TO_TICKS(500)) == pdTRUE) {
+    g_aiSeq++;
+    g_aiText = res.text;
+    g_aiCmd = res.cmd;
+    g_aiLabel = res.label;
+    g_aiErr = res.error;
+    g_aiElapsedMs = res.elapsedMs;
+    if (res.ok && res.code != VCMD_NONE) {
+      g_espVoiceCmd = res.code;
+      g_espVoiceSeq++;
+    }
+    xSemaphoreGive(g_aiStateMutex);
+  }
+  g_aiBusy = false;
+
+  if (res.ok && res.code != VCMD_NONE) {
+    Serial.printf("[VOICE AI OK] %lums | Text=\"%s\" | CMD=%s (%s) | espSeq=%u\n",
+                  static_cast<unsigned long>(res.elapsedMs), res.text.c_str(),
+                  res.cmd.c_str(), res.label.c_str(), static_cast<unsigned>(g_espVoiceSeq));
+    triggerConfirmDoubleBeep(true);
+  } else if (res.ok) {
+    Serial.printf("[VOICE AI] %lums | Text=\"%s\" | No matching command\n",
+                  static_cast<unsigned long>(res.elapsedMs), res.text.c_str());
+    triggerConfirmDoubleBeep(false);
+  } else {
+    Serial.printf("[VOICE AI ERR] %lums | %s\n",
+                  static_cast<unsigned long>(res.elapsedMs), res.error.c_str());
+    triggerConfirmDoubleBeep(false);
+  }
+  vTaskDelete(nullptr);
+}
+
+static void finalizeAndLaunchAi() {
+  g_recActive = false;
+  g_micRms = 0.0f;
+  g_micPeak = 0.0f;
+  g_micVoice = false;
+  float rawPeak = normalizeWavBuffer(g_recCount);
+  finalizeWavHeader(g_recCount);
+  g_recReady = (g_recCount > 800);
+  g_recSeq++;
+  Serial.printf("[MIC WAV] Released -> ready=%d samples=%u (%.2fs) peakRaw=%.0f seq=%lu\n",
+                g_recReady ? 1 : 0, static_cast<unsigned>(g_recCount),
+                static_cast<float>(g_recCount) / 16000.0f, rawPeak,
+                static_cast<unsigned long>(g_recSeq));
+  if (!g_recReady) return;
+  if (rawPeak < 700.0f) {
+    if (g_aiStateMutex && xSemaphoreTake(g_aiStateMutex, pdMS_TO_TICKS(100)) == pdTRUE) {
+      g_aiSeq++;
+      g_aiText = "";
+      g_aiCmd = "none";
+      g_aiLabel = "Âm thanh quá nhỏ (hãy nói to & gần mic hơn)";
+      g_aiErr = "";
+      g_aiElapsedMs = 0;
+      xSemaphoreGive(g_aiStateMutex);
+    }
+    Serial.printf("[VOICE AI SKIP] Too quiet (peakRaw=%.0f < 700) -> no command\n", rawPeak);
+    triggerConfirmDoubleBeep(false);
+    return;
+  }
+  if (WiFi.status() == WL_CONNECTED && !g_aiBusy) {
+    g_aiBusy = true;
+    xTaskCreatePinnedToCore(voiceAiWorkerTask, "voice_ai", 10240, nullptr, 1, nullptr, 0);
+  }
 }
 
 static void startWavRecord() {
   if (!g_micReady) return;
+  if (g_aiBusy) {
+    Serial.println(F("[MIC WAV] Busy sending previous voice, wait 1s..."));
+    return;
+  }
   if (!g_wavBuf) {
     g_wavBuf = static_cast<uint8_t *>(malloc(44 + WAV_MAX_SAMPLES * sizeof(int16_t)));
   }
@@ -173,6 +396,7 @@ static void startWavRecord() {
     Serial.println(F("[WARN] WAV buffer alloc failed (out of heap)"));
     return;
   }
+  OnlineVoice::prewarmAsync();
   i2s_zero_dma_buffer(I2S_NUM_0);
   g_dcOffset = 0.0f;
   g_dcInit = false;
@@ -181,39 +405,81 @@ static void startWavRecord() {
   g_recReady = false;
   g_micRms = 0.0f;
   g_micPeak = 0.0f;
-  Serial.println(F("[MIC WAV] Hold start -> recording INMP441..."));
+  Serial.println(F("[MIC WAV] Hold start -> recording INMP441 & prewarming Gemini TLS..."));
 }
 
 static void stopWavRecord() {
   if (!g_recActive) return;
-  g_recActive = false;
-  g_micRms = 0.0f;
-  g_micPeak = 0.0f;
-  g_micVoice = false;
-  normalizeWavBuffer(g_recCount);
-  finalizeWavHeader(g_recCount);
-  g_recReady = (g_recCount > 800);
-  g_recSeq++;
-  Serial.printf("[MIC WAV] Released -> ready=%d samples=%u (%.2fs) seq=%lu\n",
-                g_recReady ? 1 : 0, static_cast<unsigned>(g_recCount),
-                static_cast<float>(g_recCount) / 16000.0f,
-                static_cast<unsigned long>(g_recSeq));
+  finalizeAndLaunchAi();
 }
 
 static void setupHandleWeb() {
   if (g_webStarted) return;
+  g_web.on("/", HTTP_GET, []() {
+    g_web.send_P(200, "text/html; charset=utf-8", HANDLE_TEST_HTML);
+  });
   g_web.on("/status", HTTP_GET, []() {
-    String json = "{";
-    json += "\"ok\":true,";
-    json += "\"ip\":\"" + WiFi.localIP().toString() + "\",";
-    json += "\"recording\":" + String(g_recActive ? "true" : "false") + ",";
-    json += "\"ready\":" + String(g_recReady ? "true" : "false") + ",";
-    json += "\"recSeq\":" + String(g_recSeq) + ",";
-    json += "\"samples\":" + String(g_recCount) + ",";
-    json += "\"sampleRate\":" + String(WAV_SAMPLE_RATE) + ",";
-    json += "\"rms\":" + String(g_micRms, 1) + ",";
-    json += "\"peak\":" + String(g_micPeak, 1);
-    json += "}";
+    String aTxt = "", aCmd = "none", aLbl = "", aErr = "";
+    uint32_t aSeq = 0, aMs = 0;
+    uint8_t eCmd = 0, eSeq = 0;
+    if (g_aiStateMutex && xSemaphoreTake(g_aiStateMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+      aSeq = g_aiSeq; aTxt = g_aiText; aCmd = g_aiCmd; aLbl = g_aiLabel; aErr = g_aiErr; aMs = g_aiElapsedMs;
+      eCmd = g_espVoiceCmd; eSeq = g_espVoiceSeq;
+      xSemaphoreGive(g_aiStateMutex);
+    }
+    JsonDocument doc;
+    doc["ok"] = true;
+    doc["ip"] = WiFi.localIP().toString();
+    doc["recording"] = g_recActive;
+    doc["ready"] = g_recReady;
+    doc["recSeq"] = g_recSeq;
+    doc["samples"] = g_recCount;
+    doc["sampleRate"] = WAV_SAMPLE_RATE;
+    doc["rms"] = roundf(g_micRms * 10.0f) / 10.0f;
+    doc["peak"] = roundf(g_micPeak * 10.0f) / 10.0f;
+    doc["aiBusy"] = g_aiBusy;
+    doc["aiSeq"] = aSeq;
+    doc["aiText"] = aTxt;
+    doc["aiCmd"] = aCmd;
+    doc["aiLabel"] = aLbl;
+    doc["aiErr"] = aErr;
+    doc["aiMs"] = aMs;
+    doc["espVoiceCmd"] = eCmd;
+    doc["espVoiceSeq"] = eSeq;
+    doc["freeHeap"] = ESP.getFreeHeap();
+    String json;
+    serializeJson(doc, json);
+    g_web.sendHeader("Access-Control-Allow-Origin", "*");
+    g_web.sendHeader("Cache-Control", "no-store");
+    g_web.send(200, "application/json", json);
+  });
+  g_web.on("/ai", HTTP_GET, []() {
+    if (g_web.hasArg("key")) {
+      OnlineVoice::setApiKey(g_web.arg("key"));
+    }
+    if (g_web.hasArg("text")) {
+      VoiceAiResult res;
+      OnlineVoice::classifyTextToCmd(g_web.arg("text"), res);
+      if (g_aiStateMutex && xSemaphoreTake(g_aiStateMutex, pdMS_TO_TICKS(100)) == pdTRUE) {
+        g_aiSeq++;
+        g_aiText = res.text; g_aiCmd = res.cmd; g_aiLabel = res.label;
+        g_aiErr = res.error; g_aiElapsedMs = res.elapsedMs;
+        if (res.ok && res.code != VCMD_NONE) { g_espVoiceCmd = res.code; g_espVoiceSeq++; }
+        xSemaphoreGive(g_aiStateMutex);
+      }
+      triggerConfirmDoubleBeep(res.ok && res.code != VCMD_NONE);
+    }
+    JsonDocument doc;
+    doc["ok"] = true;
+    doc["aiBusy"] = g_aiBusy;
+    doc["aiSeq"] = g_aiSeq;
+    doc["aiText"] = g_aiText;
+    doc["aiCmd"] = g_aiCmd;
+    doc["aiLabel"] = g_aiLabel;
+    doc["aiErr"] = g_aiErr;
+    doc["aiMs"] = g_aiElapsedMs;
+    String json;
+    serializeJson(doc, json);
     g_web.sendHeader("Access-Control-Allow-Origin", "*");
     g_web.sendHeader("Cache-Control", "no-store");
     g_web.send(200, "application/json", json);
@@ -242,6 +508,40 @@ static void setupHandleWeb() {
     }
     size_t totalBytes = 44 + g_recCount * sizeof(int16_t);
     g_web.send_P(200, "audio/wav", reinterpret_cast<const char *>(g_wavBuf), totalBytes);
+  });
+  g_web.on("/haptic", HTTP_GET, []() {
+    if (g_web.hasArg("pol")) {
+      bool actH = (g_web.arg("pol") != "low");
+      g_vibActiveHigh = actH;
+      g_buzActiveHigh = actH;
+      g_hPrefs.begin("haptic", false);
+      g_hPrefs.putBool("vibH", g_vibActiveHigh);
+      g_hPrefs.putBool("buzH", g_buzActiveHigh);
+      g_hPrefs.end();
+      setVibPin(false);
+      setBuzPin(false);
+    }
+    if (g_web.hasArg("vib_pol")) {
+      g_vibActiveHigh = (g_web.arg("vib_pol") != "low");
+      g_hPrefs.begin("haptic", false); g_hPrefs.putBool("vibH", g_vibActiveHigh); g_hPrefs.end();
+      setVibPin(false);
+    }
+    if (g_web.hasArg("buz_pol")) {
+      g_buzActiveHigh = (g_web.arg("buz_pol") != "low");
+      g_hPrefs.begin("haptic", false); g_hPrefs.putBool("buzH", g_buzActiveHigh); g_hPrefs.end();
+      setBuzPin(false);
+    }
+    uint16_t vMs = g_web.hasArg("vib") ? static_cast<uint16_t>(constrain(g_web.arg("vib").toInt(), 0, 3000)) : 250;
+    uint16_t bMs = g_web.hasArg("buz") ? static_cast<uint16_t>(constrain(g_web.arg("buz").toInt(), 0, 3000)) : 200;
+    if (!g_web.hasArg("pol") && !g_web.hasArg("vib_pol") && !g_web.hasArg("buz_pol")) {
+      triggerHapticFeedback(vMs, bMs);
+    }
+    g_web.sendHeader("Access-Control-Allow-Origin", "*");
+    g_web.sendHeader("Cache-Control", "no-store");
+    g_web.send(200, "application/json",
+               "{\"ok\":true,\"vibHigh\":" + String(g_vibActiveHigh ? "true" : "false") +
+               ",\"buzHigh\":" + String(g_buzActiveHigh ? "true" : "false") +
+               ",\"vibMs\":" + String(vMs) + ",\"buzMs\":" + String(bMs) + "}");
   });
   g_web.begin();
   g_webStarted = true;
@@ -386,16 +686,7 @@ static void pollMic(bool blockingPrint = false) {
       pcm[g_recCount++] = static_cast<int16_t>(ac);
     }
     if (g_recCount >= WAV_MAX_SAMPLES) {
-      normalizeWavBuffer(g_recCount);
-      finalizeWavHeader(g_recCount);
-      g_recActive = false;
-      g_recReady = true;
-      g_micRms = 0.0f;
-      g_micPeak = 0.0f;
-      g_micVoice = false;
-      g_recSeq++;
-      Serial.printf("[MIC WAV] Ready seq=%lu (%u samples)\n",
-                    static_cast<unsigned long>(g_recSeq), static_cast<unsigned>(g_recCount));
+      finalizeAndLaunchAi();
     }
   }
 
@@ -473,53 +764,54 @@ static void updateHapticsAndBuzzers() {
     g_failsafe = true;
   }
 #if ENABLE_HANDLE_HAPTICS
-  // Emergency SOS or Failsafe > 1s: continuous siren + rapid dual vibration
-  if (g_sosActive || g_failsafe) {
-    bool pulse = ((now / 150) % 2) == 0;
-    digitalWrite(PIN_VIB_L, pulse ? HIGH : LOW);
-    digitalWrite(PIN_VIB_R, pulse ? HIGH : LOW);
-    digitalWrite(PIN_BUZ_L, HIGH);
-    digitalWrite(PIN_BUZ_R, HIGH);
+  if (g_failsafe && !g_prevFailsafe) {
+    triggerHapticFeedback(220, 180); // 1-time alert when link is lost, do not scream forever
+  }
+  g_prevFailsafe = g_failsafe;
+
+  bool vibPulse = (static_cast<int32_t>(g_vibPulseUntilMs - now) > 0);
+  bool buzPulse = (static_cast<int32_t>(g_buzPulseUntilMs - now) > 0) ||
+                  (g_buzBeep2StartMs != 0 &&
+                   static_cast<int32_t>(now - g_buzBeep2StartMs) >= 0 &&
+                   static_cast<int32_t>(g_buzBeep2UntilMs - now) > 0);
+
+  if (g_sosActive) {
+    bool pulse = ((now / 160) % 2) == 0;
+    setVibPin(true);
+    setBuzPin(pulse);
     return;
   }
 
-  if (!g_paired) {
-    digitalWrite(PIN_VIB_L, LOW);
-    digitalWrite(PIN_VIB_R, LOW);
-    digitalWrite(PIN_BUZ_L, LOW);
-    digitalWrite(PIN_BUZ_R, LOW);
+  if (!g_paired || g_failsafe) {
+    setVibPin(vibPulse);
+    setBuzPin(buzPulse);
     return;
   }
 
   uint16_t dL = g_robotTelem.ussCm[0];
   uint16_t dR = g_robotTelem.ussCm[1];
-  uint16_t minD = min(dL, dR);
+  uint16_t dB = (g_robotTelem.ussCm[2] > 0) ? g_robotTelem.ussCm[2] : 999;
+  uint16_t minFront = min(dL, dR);
+  uint16_t minD = min(minFront, dB);
 
   bool drop = (g_robotTelem.flags & RFLAG_DROP) != 0;
   bool pir  = (g_robotTelem.flags & RFLAG_PIR) != 0;
+  bool walking = (g_robotTelem.flags & RFLAG_WALKING) != 0;
+  bool activeObs = walking && ((minFront < 50) || (dB < 30) || (g_robotTelem.visHazard >= 2));
 
-  bool vibL = (dL < 55) || (g_robotTelem.visHazard >= 2 && g_robotTelem.visDir == 1) || drop || pir;
-  bool vibR = (dR < 55) || (g_robotTelem.visHazard >= 2 && g_robotTelem.visDir == 3) || drop || pir;
-  if (g_robotTelem.visHazard >= 2 && g_robotTelem.visDir == 2) {
-    vibL = true;
-    vibR = true;
-  }
-  digitalWrite(PIN_VIB_L, vibL ? HIGH : LOW);
-  digitalWrite(PIN_VIB_R, vibR ? HIGH : LOW);
+  bool vibOn = vibPulse || drop || activeObs || (g_opMode == OP_GUARD_STAY && pir);
+  setVibPin(vibOn);
 
-  // Buzzer beep rate scales inversely with distance (<80cm slow -> <25cm urgent)
-  bool buzOn = false;
-  if (drop || g_robotTelem.visHazard >= 3) {
-    buzOn = ((now / 100) % 2) == 0;
-  } else if (minD < 25) {
-    buzOn = ((now / 120) % 2) == 0;
-  } else if (minD < 45) {
-    buzOn = ((now / 280) % 2) == 0;
-  } else if (minD < 75 || pir) {
-    buzOn = (now % 800) < 100;
+  // Buzzer only beeps on Drop, SOS, Guard PIR, or active obstacle while robot is walking
+  bool buzOn = buzPulse;
+  if (drop || (walking && g_robotTelem.visHazard >= 3)) {
+    buzOn = buzOn || (((now / 110) % 2) == 0);
+  } else if (activeObs && minD < 25) {
+    buzOn = buzOn || (((now / 150) % 2) == 0);
+  } else if (activeObs || (g_opMode == OP_GUARD_STAY && pir)) {
+    buzOn = buzOn || ((now % 800) < 120);
   }
-  digitalWrite(PIN_BUZ_L, buzOn ? HIGH : LOW);
-  digitalWrite(PIN_BUZ_R, buzOn ? HIGH : LOW);
+  setBuzPin(buzOn);
 #endif
 }
 
@@ -580,10 +872,21 @@ void setup() {
   delay(10);
   g_btnAActiveLevel = (digitalRead(PIN_BTN_A) == LOW) ? HIGH : LOW;
 #if ENABLE_HANDLE_HAPTICS
-  pinMode(PIN_VIB_L, OUTPUT); digitalWrite(PIN_VIB_L, LOW);
-  pinMode(PIN_VIB_R, OUTPUT); digitalWrite(PIN_VIB_R, LOW);
-  pinMode(PIN_BUZ_L, OUTPUT); digitalWrite(PIN_BUZ_L, LOW);
-  pinMode(PIN_BUZ_R, OUTPUT); digitalWrite(PIN_BUZ_R, LOW);
+  g_hPrefs.begin("haptic", true);
+  g_vibActiveHigh = g_hPrefs.getBool("vibH", true);
+  g_buzActiveHigh = g_hPrefs.getBool("buzH", true);
+  g_hPrefs.end();
+  if (PIN_VIB >= 0) pinMode(PIN_VIB, OUTPUT);
+  if (PIN_BUZ >= 0) pinMode(PIN_BUZ, OUTPUT);
+  setVibPin(true);
+  setBuzPin(true);
+  delay(160);
+  setBuzPin(false);
+  delay(40);
+  setVibPin(false);
+  Serial.printf("[OK] Haptics ready: VIB=GPIO%d(%s) | BUZ=GPIO%d(%s) (startup beep+vib OK)\n",
+                PIN_VIB, g_vibActiveHigh ? "HIGH" : "LOW",
+                PIN_BUZ, g_buzActiveHigh ? "HIGH" : "LOW");
 #endif
   analogSetPinAttenuation(PIN_JOY_VRX, ADC_11db);
   analogSetPinAttenuation(PIN_JOY_VRY, ADC_11db);
@@ -613,18 +916,35 @@ void setup() {
   Serial.printf("[%s] INMP441 I2S0 Mic (SCK=%d, WS=%d, SD=%d)\n",
                 g_micReady ? "OK" : "WARN", PIN_MIC_SCK, PIN_MIC_WS, PIN_MIC_SD);
 
+  g_aiStateMutex = xSemaphoreCreateMutex();
+  OnlineVoice::init();
+
   WiFi.mode(WIFI_STA);
   WiFi.setSleep(false);
   WiFi.setTxPower(WIFI_POWER_19_5dBm);
-  if (String(HANDLE_WIFI_SSID) != "TEN_WIFI_CO_INTERNET") {
-    WiFi.begin(HANDLE_WIFI_SSID, HANDLE_WIFI_PASS);
-    uint32_t t0 = millis();
-    while (WiFi.status() != WL_CONNECTED && millis() - t0 < 5000) {
-      delay(200);
+  const char *candSsid[2] = {SECRET_WIFI1_SSID, SECRET_WIFI2_SSID};
+  const char *candPass[2] = {SECRET_WIFI1_PASS, SECRET_WIFI2_PASS};
+  int found = WiFi.scanNetworks(false, false, false, 180);
+  int bestIdx = 0;
+  int32_t bestRssi = -999;
+  for (int i = 0; i < found; ++i) {
+    String s = WiFi.SSID(i);
+    for (int j = 0; j < 2; ++j) {
+      if (s == candSsid[j] && WiFi.RSSI(i) > bestRssi) {
+        bestRssi = WiFi.RSSI(i);
+        bestIdx = j;
+      }
     }
   }
+  WiFi.scanDelete();
+  Serial.printf("[WiFi] Connecting to %s...\n", candSsid[bestIdx]);
+  WiFi.begin(candSsid[bestIdx], candPass[bestIdx]);
+  uint32_t t0 = millis();
+  while (WiFi.status() != WL_CONNECTED && millis() - t0 < 6000) {
+    delay(150);
+  }
   if (WiFi.status() == WL_CONNECTED) {
-    Serial.printf("[WiFi] Connected to %s! IP: %s (ch=%d)\n",
+    Serial.printf("[WiFi] Connected to %s! IP: http://%s/ (ch=%d)\n",
                   WiFi.SSID().c_str(), WiFi.localIP().toString().c_str(),
                   static_cast<int>(WiFi.channel()));
     setupHandleWeb();
@@ -650,7 +970,7 @@ void setup() {
                 WiFi.macAddress().c_str(), static_cast<int>(WiFi.channel()),
                 (g_btnAActiveLevel == HIGH) ? "LOW" : "HIGH",
                 (g_btnAActiveLevel == HIGH) ? "HIGH" : "LOW");
-  Serial.println(F("[CMD] Type: info | mic | tone | sos"));
+  Serial.println(F("[CMD] Type: info | mic | voice | text <cau> | vib | buz | tone | sos"));
 }
 
 static void handleSerialCmd(String cmd, int rawX, int rawY, int joyX, int joyY, bool joyClick,
@@ -675,9 +995,40 @@ static void handleSerialCmd(String cmd, int rawX, int rawY, int joyX, int joyY, 
       pollMic(true);
       delay(40);
     }
+  } else if (cmd == "pol low" || cmd == "pol high") {
+    bool actH = (cmd == "pol high");
+    g_vibActiveHigh = actH; g_buzActiveHigh = actH;
+    g_hPrefs.begin("haptic", false); g_hPrefs.putBool("vibH", actH); g_hPrefs.putBool("buzH", actH); g_hPrefs.end();
+    setVibPin(false); setBuzPin(false);
+    Serial.printf("[HAPTIC] Polarity -> Active %s\n", actH ? "HIGH" : "LOW");
+  } else if (cmd == "vib") {
+    triggerHapticFeedback(500, 0);
+    Serial.println(F("[HAPTIC] Testing Vibration Motor (GPIO 4) for 500ms"));
+  } else if (cmd == "buz") {
+    triggerHapticFeedback(0, 350);
+    Serial.println(F("[HAPTIC] Testing Buzzer (GPIO 15) for 350ms"));
   } else if (cmd == "tone") {
+    triggerHapticFeedback(150, 150);
     playAmpTone(880.0f, 150);
-    Serial.println(F("[AMP] Played 880Hz test tone"));
+    Serial.println(F("[AMP] Played 880Hz + haptic test"));
+  } else if (cmd == "voice") {
+    Serial.println(F("[VOICE TEST] Recording 2.0s from INMP441, speak now..."));
+    startWavRecord();
+    uint32_t tRec = millis();
+    while (millis() - tRec < 2000 && g_recActive) {
+      for (int k = 0; k < 8 && g_recActive; ++k) pollMic(false);
+      updateHapticsAndBuzzers();
+      delay(5);
+    }
+    stopWavRecord();
+  } else if (cmd.startsWith("text ")) {
+    VoiceAiResult res;
+    String phrase = cmd.substring(5);
+    OnlineVoice::classifyTextToCmd(phrase, res);
+    Serial.printf("[TEXT AI] %lums | Text=\"%s\" | CMD=%s (%s) | Err=%s\n",
+                  static_cast<unsigned long>(res.elapsedMs), res.text.c_str(),
+                  res.cmd.c_str(), res.label.c_str(), res.error.c_str());
+    triggerConfirmDoubleBeep(res.ok && res.code != VCMD_NONE);
   } else if (cmd == "sos") {
     g_sosActive = !g_sosActive;
     Serial.printf("[SOS] Manual toggle -> %s\n", g_sosActive ? "ON" : "OFF");
@@ -742,6 +1093,7 @@ void loop() {
     prevA = curA;
     if (curA) {
       playAmpTone(1046.0f, 80);
+      triggerHapticFeedback(60, 40);
       startWavRecord();
       Serial.println(F("[BTN A - D13] HOLD -> Recording INMP441"));
     } else {
@@ -755,12 +1107,14 @@ void loop() {
     lastBMs = now;
     g_opMode = (g_opMode == OP_GUIDE_AUTO) ? OP_GUARD_STAY : OP_GUIDE_AUTO;
     g_sosActive = false; // Allow clearing SOS with Mode switch
+    triggerHapticFeedback(80, 60);
     playAmpTone((g_opMode == OP_GUARD_STAY) ? 520.0f : 780.0f, 120);
     Serial.printf("[BTN B] Mode -> %s\n", (g_opMode == OP_GUARD_STAY) ? "GUARD_STAY" : "GUIDE_AUTO");
   }
   prevB = curB;
 
   if (curC && !prevC) {
+    triggerHapticFeedback(70, 50);
     playAmpTone(980.0f, 100);
     Serial.println(F("[BTN C] Trigger OCR / Money scan"));
     triggerServerHook("/api/ai/ocr");
@@ -768,6 +1122,7 @@ void loop() {
   prevC = curC;
 
   if (curD && !prevD) {
+    triggerHapticFeedback(70, 50);
     Serial.printf("[BTN D] RobotBat=%u%% | HandleBat=%u%% | Link=%s\n",
                   g_robotTelem.robotBatPct, g_handleBatPct,
                   (g_paired && !g_failsafe) ? "OK" : "LOST");
@@ -821,6 +1176,11 @@ void loop() {
     if (curC) fl |= HFLAG_OCR_REQ;
     if (curD) fl |= HFLAG_STAT_REQ;
     tx.flags = fl;
+    if (g_aiStateMutex && xSemaphoreTake(g_aiStateMutex, 0) == pdTRUE) {
+      tx.voiceCmd = g_espVoiceCmd;
+      tx.voiceSeq = g_espVoiceSeq;
+      xSemaphoreGive(g_aiStateMutex);
+    }
 
     const uint8_t *target = (g_paired && !g_failsafe) ? g_robotMac : BROADCAST_MAC;
     esp_now_send(target, reinterpret_cast<const uint8_t *>(&tx), sizeof(tx));

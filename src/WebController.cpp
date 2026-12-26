@@ -30,6 +30,7 @@ static const char INDEX_HTML[] PROGMEM = R"rawliteral(
   button.warn{background:#dc2626}
   button.stop{background:#ea580c}
   button.ok{background:#059669}
+  button.cmd-on{background:#16a34a !important;border:2px solid #facc15 !important;box-shadow:0 0 12px rgba(34,197,94,.75);color:#fff !important}
   .legs{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px}
   .card{background:#1e293b;border:1px solid #334155;border-radius:10px;padding:12px;margin-bottom:10px}
   .card h3{margin:0 0 10px;font-size:.95rem;color:#93c5fd}
@@ -89,14 +90,14 @@ static const char INDEX_HTML[] PROGMEM = R"rawliteral(
     <div class="card">
       <h3>Di chuyển (D-Pad)</h3>
       <div class="dpad">
-        <button class="sec" onclick="cmd('sleft','Đang đi ngang trái')" aria-label="Đi ngang sang trái">↖ NGANG TRÁI</button>
-        <button onclick="cmd('walk','Đang đi tới')" aria-label="Đi tới phía trước">▲ ĐI TỚI</button>
-        <button class="sec" onclick="cmd('sright','Đang đi ngang phải')" aria-label="Đi ngang sang phải">NGANG PHẢI ↗</button>
-        <button onclick="cmd('left','Đang rẽ trái')" aria-label="Quay sang trái">◄ RẼ TRÁI</button>
-        <button class="stop" onclick="cmd('stop','Đã dừng lại')" aria-label="Dừng lại và đứng yên">■ DỪNG LẠI</button>
-        <button onclick="cmd('right','Đang rẽ phải')" aria-label="Quay sang phải">RẼ PHẢI ►</button>
-        <button class="sec" onclick="cmd('crawl','Đang bước chậm ba chân')" aria-label="Bước chậm ba chân bám sàn">BƯỚC CHẬM</button>
-        <button onclick="cmd('back','Đang đi lùi')" aria-label="Đi lùi về sau">▼ ĐI LÙI</button>
+        <button class="sec" data-cmd="sleft" onclick="cmd('sleft','Đang đi ngang trái')" aria-label="Đi ngang sang trái">↖ NGANG TRÁI</button>
+        <button data-cmd="walk" onclick="cmd('walk','Đang đi tới')" aria-label="Đi tới phía trước">▲ ĐI TỚI</button>
+        <button class="sec" data-cmd="sright" onclick="cmd('sright','Đang đi ngang phải')" aria-label="Đi ngang sang phải">NGANG PHẢI ↗</button>
+        <button data-cmd="left" onclick="cmd('left','Đang rẽ trái')" aria-label="Quay sang trái">◄ RẼ TRÁI</button>
+        <button class="stop" data-cmd="stop" onclick="cmd('stop','Đã dừng lại')" aria-label="Dừng lại và đứng yên">■ DỪNG LẠI</button>
+        <button data-cmd="right" onclick="cmd('right','Đang rẽ phải')" aria-label="Quay sang phải">RẼ PHẢI ►</button>
+        <button class="sec" data-cmd="crawl" onclick="cmd('crawl','Đang bước chậm ba chân')" aria-label="Bước chậm ba chân bám sàn">BƯỚC CHẬM</button>
+        <button data-cmd="back" onclick="cmd('back','Đang đi lùi')" aria-label="Đi lùi về sau">▼ ĐI LÙI</button>
         <button id="btnBal" class="sec" onclick="cmd('balance','Đã bật hoặc tắt tự cân bằng')" aria-label="Bật hoặc tắt tự cân bằng theo cảm biến nghiêng">CÂN BẰNG: OFF</button>
       </div>
     </div>
@@ -104,11 +105,11 @@ static const char INDEX_HTML[] PROGMEM = R"rawliteral(
     <div class="card">
       <h3>Tư thế nhanh</h3>
       <div class="grid">
-        <button class="ok" onclick="cmd('stand','Robot đang đứng thẳng')" aria-label="Tư thế đứng thẳng">ĐỨNG (STAND)</button>
-        <button id="btnSit" class="sec" onclick="cmd('sit','Robot đang ngồi xuống')" aria-label="Tư thế ngồi">NGỒI (SIT)</button>
-        <button id="btnLie" class="sec" onclick="cmd('lie','Robot đang nằm xuống')" aria-label="Tư thế nằm">NẰM (LIE)</button>
-        <button id="btnWave" class="sec" onclick="cmd('wave','Robot đang vẫy chân chào')" aria-label="Vẫy chân chào">CHÀO (WAVE)</button>
-        <button class="sec" onclick="cmd('home','Đã đưa 12 servo về góc giữa')" aria-label="Đưa tất cả servo về góc 90 độ">HOME 90°</button>
+        <button class="ok" data-cmd="stand" onclick="cmd('stand','Robot đang đứng thẳng')" aria-label="Tư thế đứng thẳng">ĐỨNG (STAND)</button>
+        <button id="btnSit" class="sec" data-cmd="sit" onclick="cmd('sit','Robot đang ngồi xuống')" aria-label="Tư thế ngồi">NGỒI (SIT)</button>
+        <button id="btnLie" class="sec" data-cmd="lie" onclick="cmd('lie','Robot đang nằm xuống')" aria-label="Tư thế nằm">NẰM (LIE)</button>
+        <button id="btnWave" class="sec" data-cmd="wave" onclick="cmd('wave','Robot đang vẫy chân chào')" aria-label="Vẫy chân chào">CHÀO (WAVE)</button>
+        <button class="sec" data-cmd="home" onclick="cmd('home','Đã đưa 12 servo về góc giữa')" aria-label="Đưa tất cả servo về góc 90 độ">HOME 90°</button>
       </div>
     </div>
 
@@ -120,6 +121,32 @@ static const char INDEX_HTML[] PROGMEM = R"rawliteral(
         <button class="sec" onclick="cmd('steer_r','Da bu huong sang PHAI (+2%) & luu Flash')">BÙ PHẢI →</button>
         <button class="sec" onclick="cmd('imucal','Da hieu chuan 0 do cho MPU6050!')">CAL IMU (0°)</button>
         <button id="btnAuto" class="sec" onclick="cmd('auto','Da chuyen che do AUTO tranh vat can!')">AUTO: OFF</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>2 Servo Phân Loại Lỗi Linh Kiện (PCA9685 CH 12 &amp; CH 13)</h3>
+      <div class="grid" style="margin-bottom:8px">
+        <button class="warn" data-sort="1" style="min-height:54px;font-size:.95rem" onclick="cmd('sort_missing','Gạt lỗi Thiếu linh kiện (CH 12)')">
+          ⚠️ THIẾU LINH KIỆN (CH 12)<br><small id="sortMissCnt">Đã gạt: 0</small>
+        </button>
+        <button class="stop" data-sort="2" style="min-height:54px;font-size:.95rem" onclick="cmd('sort_misplaced','Gạt lỗi Sai vị trí linh kiện (CH 13)')">
+          🔄 SAI VỊ TRÍ (CH 13)<br><small id="sortMisCnt">Đã gạt: 0</small>
+        </button>
+      </div>
+      <div class="row">
+        <div class="lbl"><span>CH 12 · Thiếu linh kiện</span><b id="v12">0°</b></div>
+        <input id="r12" type="range" min="0" max="180" value="0" oninput="document.getElementById('v12').innerText=this.value+'°';setServo(12,this.value)">
+      </div>
+      <div class="row">
+        <div class="lbl"><span>CH 13 · Sai vị trí</span><b id="v13">0°</b></div>
+        <input id="r13" type="range" min="0" max="180" value="0" oninput="document.getElementById('v13').innerText=this.value+'°';setServo(13,this.value)">
+      </div>
+      <div class="cal">
+        <span>Góc nghỉ:</span><input id="sortIdleInp" type="number" min="0" max="180" value="0">
+        <span>Góc gạt:</span><input id="sortPushInp" type="number" min="0" max="180" value="90">
+        <button class="ok" onclick="saveSortCfg()">Lưu góc</button>
+        <button class="sec" onclick="cmd('sort_reset','Đã reset 2 servo phân loại')">Reset</button>
       </div>
     </div>
   </div>
@@ -413,14 +440,23 @@ static const char INDEX_HTML[] PROGMEM = R"rawliteral(
           <div class="meter"><div id="joyYBar" class="fill" style="width:50%;background:#22c55e"></div></div>
         </div>
         <div class="btns" style="margin-top:8px">
-          <button class="b-go" style="min-height:54px;font-size:1.05rem" onclick="cmd('stand','Đứng')">Đứng</button>
-          <button class="b-ctrl" style="min-height:54px;font-size:1.05rem" onclick="cmd('walk','Đi tới')">Đi tới</button>
-          <button class="b-ctrl" style="min-height:54px;font-size:1.05rem" onclick="cmd('back','Đi lùi')">Lùi</button>
-          <button class="b-ctrl" style="min-height:54px;font-size:1.05rem" onclick="cmd('left','Rẽ trái')">Trái</button>
-          <button class="b-ctrl" style="min-height:54px;font-size:1.05rem" onclick="cmd('right','Rẽ phải')">Phải</button>
-          <button class="b-ctrl" style="min-height:54px;font-size:1.05rem" onclick="cmd('sit','Ngồi')">Ngồi</button>
-          <button class="b-stop" style="min-height:54px;font-size:1.05rem" onclick="cmd('stop','Dừng')">Dừng</button>
-          <button class="warn" style="min-height:54px;font-size:1.05rem" onclick="cmd('off','Tắt PWM')">Tắt PWM</button>
+          <button class="b-go" data-cmd="stand" style="min-height:54px;font-size:1.05rem" onclick="cmd('stand','Đứng')">Đứng</button>
+          <button class="b-ctrl" data-cmd="walk" style="min-height:54px;font-size:1.05rem" onclick="cmd('walk','Đi thẳng')">Đi thẳng</button>
+          <button class="b-ctrl" data-cmd="back" style="min-height:54px;font-size:1.05rem" onclick="cmd('back','Đi lùi')">Lùi</button>
+          <button class="b-ctrl" data-cmd="left" style="min-height:54px;font-size:1.05rem" onclick="cmd('left','Rẽ trái')">Rẽ trái</button>
+          <button class="b-ctrl" data-cmd="right" style="min-height:54px;font-size:1.05rem" onclick="cmd('right','Rẽ phải')">Rẽ phải</button>
+          <button class="b-ctrl" data-cmd="crawl" style="min-height:54px;font-size:1.05rem" onclick="cmd('crawl','Đi chậm')">Đi chậm</button>
+          <button class="b-ctrl" data-cmd="sleft" style="min-height:54px;font-size:1.05rem" onclick="cmd('sleft','Ngang trái')">Ngang trái</button>
+          <button class="b-ctrl" data-cmd="sright" style="min-height:54px;font-size:1.05rem" onclick="cmd('sright','Ngang phải')">Ngang phải</button>
+          <button class="b-ctrl" data-cmd="sit" style="min-height:54px;font-size:1.05rem" onclick="cmd('sit','Ngồi')">Ngồi</button>
+          <button class="b-ctrl" data-cmd="lie" style="min-height:54px;font-size:1.05rem" onclick="cmd('lie','Nằm')">Nằm</button>
+          <button class="b-ctrl" data-cmd="wave" style="min-height:54px;font-size:1.05rem" onclick="cmd('wave','Chào')">Chào</button>
+          <button class="b-stop" data-cmd="stop" style="min-height:54px;font-size:1.05rem" onclick="cmd('stop','Dừng')">Dừng</button>
+          <button class="warn" data-cmd="off" style="min-height:54px;font-size:1.05rem" onclick="cmd('off','Tắt PWM')">Tắt PWM</button>
+        </div>
+        <div class="grid" style="margin-top:8px">
+          <button class="warn" data-sort="1" style="min-height:56px;font-size:1rem" onclick="cmd('sort_missing','Gạt lỗi Thiếu linh kiện')">⚠️ Lỗi Thiếu linh kiện (CH 12) · <span id="hSort12">0</span></button>
+          <button class="stop" data-sort="2" style="min-height:56px;font-size:1rem" onclick="cmd('sort_misplaced','Gạt lỗi Sai vị trí')">🔄 Lỗi Sai vị trí (CH 13) · <span id="hSort13">0</span></button>
         </div>
         <div id="hServoLegs" class="stat-k" style="margin-top:8px">Góc 4 chân: --</div>
       </div>
@@ -614,6 +650,34 @@ async function refresh(){
     if(bAuto && bMan){
       bAuto.className = isAuto ? 'ok active-mode' : 'sec';
       bMan.className = !isAuto ? 'ok active-mode' : 'sec';
+    }
+    let activeCmd = '';
+    if(j.mode === 'WALK_FWD') activeCmd = 'walk';
+    else if(j.mode === 'WALK_BACK') activeCmd = 'back';
+    else if(j.mode === 'TURN_LEFT') activeCmd = 'left';
+    else if(j.mode === 'TURN_RIGHT') activeCmd = 'right';
+    else if(j.mode === 'STRAFE_LEFT') activeCmd = 'sleft';
+    else if(j.mode === 'STRAFE_RIGHT') activeCmd = 'sright';
+    else if(j.mode === 'CRAWL_FWD') activeCmd = 'crawl';
+    else if(j.mode === 'OFF' || !j.enabled) activeCmd = 'off';
+    else if(j.mode === 'POSE') activeCmd = (j.lastCmd && ['stand','sit','lie','wave','home','stop'].includes(j.lastCmd)) ? j.lastCmd : 'stand';
+    document.querySelectorAll('button[data-cmd]').forEach(btn=>{
+      btn.classList.toggle('cmd-on', btn.getAttribute('data-cmd') === activeCmd);
+    });
+    if(j.sort){
+      const actM = j.sort.active || 0;
+      document.querySelectorAll('button[data-sort="1"]').forEach(b=>b.classList.toggle('cmd-on', !!(actM & 1)));
+      document.querySelectorAll('button[data-sort="2"]').forEach(b=>b.classList.toggle('cmd-on', !!(actM & 2)));
+      const sm = document.getElementById('sortMissCnt'), sx = document.getElementById('sortMisCnt');
+      if(sm) sm.innerText = `Đã gạt: ${j.sort.missCnt||0} (${j.sort.a12}°)` ;
+      if(sx) sx.innerText = `Đã gạt: ${j.sort.misCnt||0} (${j.sort.a13}°)` ;
+      const h12 = document.getElementById('hSort12'), h13 = document.getElementById('hSort13');
+      if(h12) h12.innerText = `${j.sort.missCnt||0}`;
+      if(h13) h13.innerText = `${j.sort.misCnt||0}`;
+      const v12 = document.getElementById('v12'), r12 = document.getElementById('r12');
+      const v13 = document.getElementById('v13'), r13 = document.getElementById('r13');
+      if(v12 && r12 && document.activeElement !== r12){ v12.innerText = j.sort.a12 + '°'; r12.value = j.sort.a12; }
+      if(v13 && r13 && document.activeElement !== r13){ v13.innerText = j.sort.a13 + '°'; r13.value = j.sort.a13; }
     }
     const imuTxt = (j.imu && j.imu.ok)
       ? (j.imu.fresh ? `MPU6050: R ${j.imu.roll.toFixed(1)}° P ${j.imu.pitch.toFixed(1)}°` : 'MPU6050: STALE/ERR')
@@ -852,7 +916,9 @@ function loadSttConfig(){
   const srv = document.getElementById('sttServerInp');
   const key = document.getElementById('sttApiKeyInp');
   if(eng) eng.value = localStorage.getItem('sttEngine') || 'auto';
-  if(srv) srv.value = localStorage.getItem('sttServer') || localStorage.getItem('srvUrl') || 'http://192.168.1.196:8000';
+  let savedSrv = localStorage.getItem('sttServer') || '';
+  if(!savedSrv || savedSrv === 'http://192.168.1.196:8000' || savedSrv === 'http://192.168.1.72:8000') savedSrv = 'http://192.168.110.164:8000';
+  if(srv) srv.value = savedSrv;
   if(key) key.value = localStorage.getItem('sttApiKey') || '';
 }
 function blobToBase64(blob){
@@ -920,7 +986,7 @@ async function transcribeHandleWav(blob, seq){
     } else if(mode === 'gemini'){
       if(!key) throw new Error('Chưa nhập Gemini API Key');
       const b64 = await blobToBase64(blob);
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(key)}`;
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-lite-latest:generateContent?key=${encodeURIComponent(key)}`;
       const body = {
         contents:[{
           parts:[
@@ -941,6 +1007,7 @@ async function transcribeHandleWav(blob, seq){
     } else {
       if(st) st.innerText = 'Không nghe rõ';
       if(box){ box.style.borderColor='#f59e0b'; box.style.color='#fde68a'; box.innerText='Không nhận ra tiếng nói rõ ràng — thử nói to và gần mic hơn'; }
+      notifyHandleVoice(false);
     }
   }catch(e){
     if(st) st.innerText = 'Lỗi STT';
@@ -964,14 +1031,27 @@ function pollHandleWavNow(retries=8){
       const r = await fetch(`http://${g_handleIp}/status`, {mode:'cors'});
       const d = await r.json();
       if(d.ready && !d.recording && d.recSeq && d.recSeq !== g_lastTranscribedSeq){
+        if(d.aiBusy){
+          if(st) st.innerText = '⏳ Tay cầm đang gửi Gemini Online AI...';
+          if(retries > 0) pollHandleWavNow(retries - 1);
+          return;
+        }
         g_lastTranscribedSeq = d.recSeq;
-        if(st) st.innerText = `Đã thu ${(d.samples/16000).toFixed(2)}s (#${d.recSeq}) — Đang tải & dịch...`;
+        if(st) st.innerText = `Đã thu ${(d.samples/16000).toFixed(2)}s (#${d.recSeq}) — Bấm Play để nghe lại`;
         const wr = await fetch(`http://${g_handleIp}/audio.wav?t=${Date.now()}`, {mode:'cors'});
         const blob = await wr.blob();
         const p = document.getElementById('handleWavEl');
         if(p){ p.src = URL.createObjectURL(blob); p.load(); }
-        if(st) st.innerText = `Đã thu ${(d.samples/16000).toFixed(2)}s (#${d.recSeq}) — Bấm Play để nghe lại`;
-        transcribeHandleWav(blob, d.recSeq);
+        if(d.aiText && d.aiCmd && d.aiCmd !== 'none'){
+          const box = document.getElementById('sttTextBox');
+          const cmdEl = document.getElementById('sttServoCmd');
+          const stEl = document.getElementById('sttStatus');
+          if(stEl) stEl.innerText = `✅ Gemini Tay cầm (${d.aiMs||0}ms)`;
+          if(box){ box.style.borderColor='#22c55e'; box.style.color='#f8fafc'; box.innerText='"'+d.aiText+'"'; }
+          if(cmdEl) cmdEl.innerText = (d.aiLabel || d.aiCmd) + ' [TAY CẦM AI]';
+        } else {
+          transcribeHandleWav(blob, d.recSeq);
+        }
       }else if(retries > 0){
         pollHandleWavNow(retries - 1);
       }else{
@@ -1032,35 +1112,59 @@ function onPhysicalBtnARelease(){
   if(hw) hw.innerText = 'Đã nhả Nút Đen (13) — đang tải âm thanh...';
   pollHandleWavNow(8);
 }
+function saveSortCfg(){
+  const idl = document.getElementById('sortIdleInp').value;
+  const psh = document.getElementById('sortPushInp').value;
+  fetch(`/sort?idle=${encodeURIComponent(idl)}&push=${encodeURIComponent(psh)}`).then(()=>refresh());
+  setMsg(`Đã đặt góc phân loại: Nghỉ ${idl}° / Gạt ${psh}°`);
+}
 function mapVoiceToServo(rawText){
   const raw = (rawText || '').toLowerCase().trim();
   const t = raw.normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/đ/g,'d');
   if(!raw) return null;
-  if(raw.includes('dừng') || t.includes('dung lai') || t.includes('dung yen') || t.includes('stop') || t.includes('ngung') || t.includes('thoi')){
+  if(t.includes('thieu linh kien') || t.includes('loi thieu') || t.includes('thieu')){
+    return {type:'cmd', c:'sort_missing', label:'SORT_MISSING (Gạt lỗi Thiếu linh kiện CH 12)', tts:'Lỗi thiếu linh kiện'};
+  }
+  if(t.includes('sai vi tri') || t.includes('lech vi tri') || t.includes('sai linh kien') || t.includes('loi sai')){
+    return {type:'cmd', c:'sort_misplaced', label:'SORT_MISPLACED (Gạt lỗi Sai vị trí CH 13)', tts:'Lỗi sai vị trí'};
+  }
+  if(t.includes('dat lai phan loai') || t.includes('reset loi')){
+    return {type:'cmd', c:'sort_reset', label:'SORT_RESET (Thu 2 cần gạt phân loại)', tts:'Đã đặt lại'};
+  }
+  if(raw.includes('dừng') || raw.includes('đứng lại') || raw.includes('đứng yên') || t.includes('dung lai') || t.includes('dung yen') || t.includes('stop') || t.includes('ngung') || t.includes('thoi')){
     return {type:'cmd', c:'stop', label:'STOP (Dừng di chuyển)', tts:'Đã dừng'};
   }
-  if(t.includes('tat servo') || t.includes('tat dong co') || t.includes('ngat servo') || t.includes('ngat dien')){
+  if(t.includes('tat servo') || t.includes('tat dong co') || t.includes('ngat servo') || t.includes('ngat dien') || t.includes('tat di') || t === 'tat'){
     return {type:'cmd', c:'off', label:'OFF (Ngắt PWM 12 servo)', tts:'Đã tắt servo'};
   }
-  if(t.includes('bat servo') || t.includes('bat dong co') || t.includes('khoi dong') || t.includes('mo servo')){
+  if(t.includes('bat servo') || t.includes('bat dong co') || t.includes('khoi dong') || t.includes('mo servo') || t.includes('bat len')){
     return {type:'cmd', c:'stand', label:'STAND (Bật & Đứng dậy)', tts:'Đã bật servo'};
   }
-  if(t.includes('ngang trai') || t.includes('sang trai') || t.includes('ne trai')) return {type:'cmd', c:'sleft', label:'STRAFE_LEFT (Đi ngang trái)', tts:'Đi ngang trái'};
-  if(t.includes('ngang phai') || t.includes('sang phai') || t.includes('ne phai')) return {type:'cmd', c:'sright', label:'STRAFE_RIGHT (Đi ngang phải)', tts:'Đi ngang phải'};
-  if(t.includes('re trai') || t.includes('quay trai') || t.includes('queo trai') || t.includes('ben trai') || t === 'trai') return {type:'cmd', c:'left', label:'TURN_LEFT (Rẽ trái)', tts:'Rẽ trái'};
-  if(t.includes('re phai') || t.includes('quay phai') || t.includes('queo phai') || t.includes('ben phai') || t === 'phai') return {type:'cmd', c:'right', label:'TURN_RIGHT (Rẽ phải)', tts:'Rẽ phải'};
-  if(t.includes('di cham') || t.includes('bo toi') || t === 'bo') return {type:'cmd', c:'crawl', label:'CRAWL_FWD (Đi chậm 3 chân)', tts:'Đi chậm'};
-  if(t.includes('di toi') || t.includes('di thang') || t.includes('tien') || t.includes('di len') || t.includes('buoc toi') || t.includes('di bo') || t.includes('walk')) return {type:'cmd', c:'walk', label:'WALK_FWD (Đi thẳng / Đi tới)', tts:'Đi tới'};
+  if(t.includes('ngang trai') || t.includes('dich trai') || t.includes('ne trai')) return {type:'cmd', c:'sleft', label:'STRAFE_LEFT (Đi ngang trái)', tts:'Đi ngang trái'};
+  if(t.includes('ngang phai') || t.includes('dich phai') || t.includes('ne phai')) return {type:'cmd', c:'sright', label:'STRAFE_RIGHT (Đi ngang phải)', tts:'Đi ngang phải'};
+  if(t.includes('re trai') || t.includes('quay trai') || t.includes('queo trai') || t.includes('sang trai') || t.includes('ben trai') || t.includes('trai')) return {type:'cmd', c:'left', label:'TURN_LEFT (Rẽ trái)', tts:'Rẽ trái'};
+  if(t.includes('re phai') || t.includes('quay phai') || t.includes('queo phai') || t.includes('sang phai') || t.includes('ben phai') || t.includes('phai')) return {type:'cmd', c:'right', label:'TURN_RIGHT (Rẽ phải)', tts:'Rẽ phải'};
+  if(t.includes('di cham') || t.includes('bo toi') || t === 'bo' || t.includes('cham')) return {type:'cmd', c:'crawl', label:'CRAWL_FWD (Đi chậm 3 chân)', tts:'Đi chậm'};
   if(t.includes('di lui') || t.includes('lui') || t.includes('back')) return {type:'cmd', c:'back', label:'WALK_BACK (Đi lùi)', tts:'Đi lùi'};
+  if(t.includes('di toi') || t.includes('di thang') || t.includes('tien') || t.includes('di len') || t.includes('buoc') || t.includes('di bo') || t.includes('chay') || t.includes('walk') || t === 'di') return {type:'cmd', c:'walk', label:'WALK_FWD (Đi thẳng / Đi tới)', tts:'Đi tới'};
   if(t.includes('ngoi') || t.includes('sit')) return {type:'cmd', c:'sit', label:'POSE_SIT (Tư thế ngồi)', tts:'Ngồi xuống'};
   if(t.includes('nam') || t.includes('lie')) return {type:'cmd', c:'lie', label:'POSE_LIE (Tư thế nằm)', tts:'Nằm xuống'};
   if(raw.includes('đứng') || t.includes('dung day') || t.includes('dung len') || t.includes('stand')) return {type:'cmd', c:'stand', label:'POSE_STAND (Tư thế đứng)', tts:'Đứng lên'};
-  if(t.includes('chao') || t.includes('vay') || t.includes('gio chan') || t.includes('wave')) return {type:'cmd', c:'wave', label:'POSE_WAVE (Giơ chân chào)', tts:'Chào bạn'};
-  if(t.includes('ve giua') || t.includes('home')) return {type:'cmd', c:'home', label:'HOME (12 servo về 90 độ)', tts:'Về góc giữa'};
+  if(t.includes('chao') || t.includes('vay') || t.includes('bat tay') || t.includes('gio chan') || t.includes('wave')) return {type:'cmd', c:'wave', label:'POSE_WAVE (Giơ chân chào)', tts:'Chào bạn'};
+  if(t.includes('ve giua') || t.includes('giua') || t.includes('home')) return {type:'cmd', c:'home', label:'HOME (12 servo về 90 độ)', tts:'Về góc giữa'};
   if(t.includes('tu dong') || t.includes('dan duong')) return {type:'cmd', c:'mode_auto', label:'GUIDE_AUTO (Chế độ tự động)', tts:'Chế độ tự động'};
   if(t.includes('thu cong') || t.includes('dung gac')) return {type:'cmd', c:'mode_manual', label:'MANUAL (Chế độ thủ công)', tts:'Chế độ thủ công'};
-  if(t.includes('quet tien') || t.includes('menh gia') || t.includes('doc tien')) return {type:'money', c:'money', label:'SCAN_MONEY (Quét mệnh giá tiền)', tts:'Đang quét tiền'};
+  if(t.includes('quet tien') || t.includes('menh gia') || t.includes('doc tien') || t.includes('tien')) return {type:'money', c:'money', label:'SCAN_MONEY (Quét mệnh giá tiền)', tts:'Đang quét tiền'};
   return null;
+}
+function notifyHandleVoice(ok){
+  if(!g_handleIp || g_handleIp === '0.0.0.0') return;
+  if(ok){
+    fetch(`http://${g_handleIp}/haptic?vib=100&buz=80`, {mode:'cors'}).catch(()=>{});
+    setTimeout(()=>{ fetch(`http://${g_handleIp}/haptic?vib=0&buz=80`, {mode:'cors'}).catch(()=>{}); }, 170);
+  } else {
+    fetch(`http://${g_handleIp}/haptic?vib=0&buz=320`, {mode:'cors'}).catch(()=>{});
+  }
 }
 function handleRecognizedSentence(rawText, isFinal){
   const box = document.getElementById('sttTextBox');
@@ -1080,14 +1184,16 @@ function handleRecognizedSentence(rawText, isFinal){
   if(hEl) hEl.innerHTML = g_sttHistArr.join('<br>');
   if(!act){
     cmdEl.innerText = 'Chưa khớp từ khóa';
+    notifyHandleVoice(false);
     return;
   }
   if(autoRun){
     cmdEl.innerText = act.label + ' [ĐÃ CHẠY]';
-    if(act.type === 'money') scanMoneyCamChip();
-    else cmd(act.c);
+    if(act.type === 'money'){ scanMoneyCamChip(); notifyHandleVoice(true); }
+    else { cmd(act.c).then(()=>notifyHandleVoice(true)); }
   } else {
     cmdEl.innerText = act.label;
+    notifyHandleVoice(true);
   }
 }
 function testManualVoiceCmd(){
@@ -1367,9 +1473,26 @@ void WebController::begin(const char *apSsid, const char *apPass,
   WiFi.setTxPower(WIFI_POWER_17dBm);
 
   int apCh = ESPNOW_CHANNEL;
-  if (staSsid && staSsid[0] != '\0') {
-    Serial.printf("[WiFi] Connecting to %s...\n", staSsid);
-    WiFi.begin(staSsid, staPass ? staPass : "");
+  const char *candSsid[2] = {staSsid, ALT_WIFI_SSID};
+  const char *candPass[2] = {staPass ? staPass : "", ALT_WIFI_PASS};
+  int chosen = -1;
+  int32_t bestRssi = -999;
+  int nScan = WiFi.scanNetworks(false, false, false, 180);
+  for (int i = 0; i < nScan; ++i) {
+    String s = WiFi.SSID(i);
+    for (int j = 0; j < 2; ++j) {
+      if (candSsid[j] && candSsid[j][0] != '\0' && s == candSsid[j] && WiFi.RSSI(i) > bestRssi) {
+        bestRssi = WiFi.RSSI(i);
+        chosen = j;
+      }
+    }
+  }
+  WiFi.scanDelete();
+  if (chosen < 0 && staSsid && staSsid[0] != '\0') chosen = 0;
+
+  if (chosen >= 0) {
+    Serial.printf("[WiFi] Connecting to %s...\n", candSsid[chosen]);
+    WiFi.begin(candSsid[chosen], candPass[chosen]);
     uint32_t t0 = millis();
     while (WiFi.status() != WL_CONNECTED && millis() - t0 < 6500) {
       delay(200);
@@ -1377,14 +1500,14 @@ void WebController::begin(const char *apSsid, const char *apPass,
     if (WiFi.status() == WL_CONNECTED) {
       apCh = static_cast<int>(WiFi.channel());
       Serial.printf("[WiFi] Connected to %s! IP: %s (ch=%d)\n",
-                    staSsid, WiFi.localIP().toString().c_str(), apCh);
+                    candSsid[chosen], WiFi.localIP().toString().c_str(), apCh);
       if (MDNS.begin("robotdog")) {
         MDNS.addService("http", "tcp", 80);
         Serial.println(F("[mDNS] http://robotdog.local ready"));
       }
     } else {
       WiFi.disconnect(false);
-      Serial.printf("[WiFi] %s not reachable -> using AP mode (ch=%d)\n", staSsid, apCh);
+      Serial.printf("[WiFi] %s not reachable -> using AP mode (ch=%d)\n", candSsid[chosen], apCh);
     }
   }
 
@@ -1398,11 +1521,78 @@ void WebController::begin(const char *apSsid, const char *apPass,
   _server.on("/cal", HTTP_GET, [this]() { handleCal(); });
   _server.on("/gait", HTTP_GET, [this]() { handleGait(); });
   _server.on("/ik", HTTP_GET, [this]() { handleIk(); });
+  _server.on("/sort", HTTP_GET, [this]() { handleSort(); });
   _server.begin();
+}
+
+void WebController::triggerSortServo(uint8_t idx, uint16_t holdMs) {
+  if (idx > 1) return;
+  uint8_t ch = (idx == 0) ? 12 : 13;
+  _driver.setAngle(ch, _sortPushAngle);
+  if (idx == 0) {
+    _sortMissingAngle = _sortPushAngle;
+    _sortMissingCnt++;
+    _sortActiveMask |= 0x01;
+  } else {
+    _sortMisplacedAngle = _sortPushAngle;
+    _sortMisplacedCnt++;
+    _sortActiveMask |= 0x02;
+  }
+  _sortReturnAt[idx] = millis() + holdMs;
+  Serial.printf("[SORT CH%u] Push -> %u deg (hold %u ms)\n", ch, _sortPushAngle, holdMs);
+}
+
+void WebController::updateSortServos() {
+  uint32_t now = millis();
+  for (uint8_t i = 0; i < 2; ++i) {
+    if (_sortReturnAt[i] != 0 && static_cast<int32_t>(now - _sortReturnAt[i]) >= 0) {
+      _sortReturnAt[i] = 0;
+      uint8_t ch = (i == 0) ? 12 : 13;
+      _driver.setAngle(ch, _sortIdleAngle);
+      if (i == 0) {
+        _sortMissingAngle = _sortIdleAngle;
+        _sortActiveMask &= ~0x01;
+      } else {
+        _sortMisplacedAngle = _sortIdleAngle;
+        _sortActiveMask &= ~0x02;
+      }
+      Serial.printf("[SORT CH%u] Return -> %u deg\n", ch, _sortIdleAngle);
+    }
+  }
+}
+
+void WebController::handleSort() {
+  touchActivity();
+  if (_server.hasArg("idle")) {
+    _sortIdleAngle = static_cast<uint8_t>(constrain(_server.arg("idle").toInt(), 0, 180));
+    if (!(_sortActiveMask & 0x01)) { _sortMissingAngle = _sortIdleAngle; _driver.setAngle(12, _sortIdleAngle); }
+    if (!(_sortActiveMask & 0x02)) { _sortMisplacedAngle = _sortIdleAngle; _driver.setAngle(13, _sortIdleAngle); }
+  }
+  if (_server.hasArg("push")) {
+    _sortPushAngle = static_cast<uint8_t>(constrain(_server.arg("push").toInt(), 0, 180));
+  }
+  uint16_t holdMs = _server.hasArg("hold") ? static_cast<uint16_t>(constrain(_server.arg("hold").toInt(), 150, 5000)) : 800;
+  if (_server.hasArg("type")) {
+    String tp = _server.arg("type");
+    if (tp == "missing" || tp == "1" || tp == "thieu") triggerSortServo(0, holdMs);
+    else if (tp == "misplaced" || tp == "2" || tp == "sai") triggerSortServo(1, holdMs);
+    else if (tp == "reset") {
+      _sortMissingCnt = 0; _sortMisplacedCnt = 0;
+      _sortReturnAt[0] = 0; _sortReturnAt[1] = 0; _sortActiveMask = 0;
+      _driver.setAngle(12, _sortIdleAngle); _driver.setAngle(13, _sortIdleAngle);
+      _sortMissingAngle = _sortIdleAngle; _sortMisplacedAngle = _sortIdleAngle;
+    }
+  }
+  String json = "{\"ok\":true,\"a12\":" + String(_sortMissingAngle) +
+                ",\"a13\":" + String(_sortMisplacedAngle) +
+                ",\"missCnt\":" + String(_sortMissingCnt) +
+                ",\"misCnt\":" + String(_sortMisplacedCnt) + "}";
+  _server.send(200, "application/json", json);
 }
 
 void WebController::handleClient() {
   _server.handleClient();
+  updateSortServos();
   // Safety watchdog: if walking was started via Web (not autonomous AUTO) and no HTTP activity arrives for 5s,
   // stop gait gracefully to STAND (keep PWM ON so robot does not collapse).
   if (_watchdogArmed && !_autoAvoid.isEnabled() && _dog.isWalkingMode() && (millis() - _lastWebActivityMs > 5000)) {
@@ -1431,6 +1621,7 @@ void WebController::handleStatus() {
   String json = "{";
   json += "\"pca9685\":\"" + pca + "\",";
   json += "\"mode\":\"" + String(_dog.getModeName()) + "\",";
+  json += "\"lastCmd\":\"" + _lastCmd + "\",";
   json += "\"enabled\":" + String(_dog.isEnabled() ? "true" : "false") + ",";
   json += "\"balance\":" + String(_dog.isBalanceEnabled() ? "true" : "false") + ",";
   json += "\"steer\":" + String(_dog.getSteerTrim()) + ",";
@@ -1505,6 +1696,13 @@ void WebController::handleStatus() {
     json += "\"money\":{\"seq\":" + String(_telem->moneySeq) +
             ",\"denom\":\"" + _telem->moneyDenom + "\"},";
   }
+  json += "\"sort\":{\"a12\":" + String(_sortMissingAngle) +
+          ",\"a13\":" + String(_sortMisplacedAngle) +
+          ",\"idle\":" + String(_sortIdleAngle) +
+          ",\"push\":" + String(_sortPushAngle) +
+          ",\"missCnt\":" + String(_sortMissingCnt) +
+          ",\"misCnt\":" + String(_sortMisplacedCnt) +
+          ",\"active\":" + String(_sortActiveMask) + "},";
   json += "\"servos\":[";
   for (uint8_t i = 0; i < NUM_SERVOS; ++i) {
     const ServoConfig &c = _dog.getServoConfig(i);
@@ -1528,7 +1726,21 @@ void WebController::handleCmd() {
     _server.send(400, "text/plain", "Missing command");
     return;
   }
-  String c = _server.arg("c");
+  String err;
+  if (!executeCommand(_server.arg("c"), &err)) {
+    _server.send(err.length() ? 503 : 400, "text/plain", err.length() ? err : String("Unknown command"));
+    return;
+  }
+  _server.send(200, "text/plain", "OK");
+}
+
+bool WebController::executeCommand(const String &c, String *errMsg) {
+  touchActivity();
+  if (c == "home" || c == "stand" || c == "sit" || c == "lie" || c == "wave" ||
+      c == "walk" || c == "crawl" || c == "back" || c == "left" || c == "right" ||
+      c == "sleft" || c == "sright" || c == "stop" || c == "off") {
+    _lastCmd = c;
+  }
   if (c == "home") {
     _autoAvoid.setEnabled(false);
     _watchdogArmed = false;
@@ -1598,13 +1810,13 @@ void WebController::handleCmd() {
     _dog.saveCalibration();
   } else if (c == "imucal") {
     if (!_imu.calibrate(80)) {
-      _server.send(503, "text/plain", "IMU not connected");
-      return;
+      if (errMsg) *errMsg = "IMU not connected";
+      return false;
     }
   } else if (c == "balance") {
     if (!_dog.isBalanceEnabled() && !_imu.isDataFresh(200)) {
-      _server.send(503, "text/plain", "IMU stale or disconnected");
-      return;
+      if (errMsg) *errMsg = "IMU stale or disconnected";
+      return false;
     }
     _dog.setBalanceEnabled(!_dog.isBalanceEnabled());
   } else if (c == "steer_l") {
@@ -1634,6 +1846,17 @@ void WebController::handleCmd() {
     if (_safety) { _safety->ensureDfpInit(); _safety->setVoiceVolume(28); }
   } else if (c == "vol30") {
     if (_safety) { _safety->ensureDfpInit(); _safety->setVoiceVolume(30); }
+  } else if (c == "sort_missing") {
+    triggerSortServo(0, 800);
+  } else if (c == "sort_misplaced") {
+    triggerSortServo(1, 800);
+  } else if (c == "sort_reset") {
+    _sortMissingCnt = 0; _sortMisplacedCnt = 0;
+    _sortReturnAt[0] = 0; _sortReturnAt[1] = 0; _sortActiveMask = 0;
+    _driver.setAngle(12, _sortIdleAngle);
+    _driver.setAngle(13, _sortIdleAngle);
+    _sortMissingAngle = _sortIdleAngle;
+    _sortMisplacedAngle = _sortIdleAngle;
   } else if (c == "mailtest") {
     if (_email && _telem) {
       _email->triggerStatusEmail("TEST", "Kiem tra ket noi Gmail Robot Dog",
@@ -1643,10 +1866,9 @@ void WebController::handleCmd() {
                                  _telem->espNowAlive, _telem->camIp, 0);
     }
   } else {
-    _server.send(400, "text/plain", "Unknown command");
-    return;
+    return false;
   }
-  _server.send(200, "text/plain", "OK");
+  return true;
 }
 
 void WebController::handleServo() {
@@ -1657,8 +1879,15 @@ void WebController::handleServo() {
   }
   int ch = _server.arg("ch").toInt();
   int a = _server.arg("a").toInt();
-  if (ch < 0 || ch >= NUM_SERVOS || a < 0 || a > 180) {
+  if (ch < 0 || a < 0 || a > 180 || (ch >= NUM_SERVOS && ch != 12 && ch != 13)) {
     _server.send(400, "text/plain", "Invalid ch or angle");
+    return;
+  }
+  if (ch == 12 || ch == 13) {
+    bool ok = _driver.setAngle(static_cast<uint8_t>(ch), static_cast<uint8_t>(a));
+    if (ch == 12) _sortMissingAngle = static_cast<uint8_t>(a);
+    else _sortMisplacedAngle = static_cast<uint8_t>(a);
+    _server.send(ok ? 200 : 500, "text/plain", ok ? "OK" : "PCA9685 write failed");
     return;
   }
   _autoAvoid.setEnabled(false);

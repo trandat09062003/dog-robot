@@ -1022,11 +1022,28 @@ static void setupWiFi() {
   WiFi.setHostname("dogrobot");
   WiFi.setSleep(false);
 
-  if (g_savedSsid.length() > 0) {
-    Serial.printf("[WiFi] Connecting to %s...\n", g_savedSsid.c_str());
-    WiFi.begin(g_savedSsid.c_str(), g_savedPass.c_str());
+  const char *candSsid[3] = {g_savedSsid.c_str(), WIFI_STA_SSID, WIFI_ALT_SSID};
+  const char *candPass[3] = {g_savedPass.c_str(), WIFI_STA_PASS, WIFI_ALT_PASS};
+  int chosen = -1;
+  int32_t bestRssi = -999;
+  int nScan = WiFi.scanNetworks(false, false, false, 180);
+  for (int i = 0; i < nScan; ++i) {
+    String s = WiFi.SSID(i);
+    for (int j = 0; j < 3; ++j) {
+      if (candSsid[j] && candSsid[j][0] != '\0' && s == candSsid[j] && WiFi.RSSI(i) > bestRssi) {
+        bestRssi = WiFi.RSSI(i);
+        chosen = j;
+      }
+    }
+  }
+  WiFi.scanDelete();
+  if (chosen < 0 && g_savedSsid.length() > 0) chosen = 0;
+
+  if (chosen >= 0) {
+    Serial.printf("[WiFi] Connecting to %s...\n", candSsid[chosen]);
+    WiFi.begin(candSsid[chosen], candPass[chosen]);
     uint32_t t0 = millis();
-    while (WiFi.status() != WL_CONNECTED && millis() - t0 < 10000) {
+    while (WiFi.status() != WL_CONNECTED && millis() - t0 < 8500) {
       delay(250);
     }
   }
